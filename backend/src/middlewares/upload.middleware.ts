@@ -66,13 +66,20 @@ export const uploadCourseMedia = multer({
     fileSize: 100 * 1024 * 1024, // 100 MB maximum for topic videos and course assets
   },
   fileFilter: (_req, file, cb) => {
+    const ext = file.originalname?.split('.').pop()?.toLowerCase() || '';
     const isImage = file.mimetype.startsWith('image/');
     const isVideo = file.mimetype.startsWith('video/');
-    const isPdf = file.mimetype === 'application/pdf';
-    if (isImage || isVideo || isPdf) {
+    const isPdf = file.mimetype === 'application/pdf' || ext === 'pdf';
+    const isWordDoc =
+      file.mimetype === 'application/msword' ||
+      file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+      ext === 'doc' ||
+      ext === 'docx';
+
+    if (isImage || isVideo || isPdf || isWordDoc) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid file type. Only videos (MP4, WEBM, MOV), images (JPEG, PNG, WEBP), or PDF documents are permitted.'));
+      cb(new Error('Invalid file type. Only videos (MP4, WEBM, MOV), images (JPEG, PNG, WEBP), PDF, or Word documents (.doc, .docx) are permitted.'));
     }
   },
 });

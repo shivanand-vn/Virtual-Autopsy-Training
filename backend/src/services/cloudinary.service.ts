@@ -20,12 +20,12 @@ function configureCloudinary() {
   }
 }
 
-export function extractPublicId(urlOrPublicId: string): string | null {
+export function extractPublicId(urlOrPublicId: string, preserveExtension = false): string | null {
   if (!urlOrPublicId) return null;
 
   // If it's already a relative path or public_id without URL protocol
   if (!urlOrPublicId.startsWith('http://') && !urlOrPublicId.startsWith('https://')) {
-    return urlOrPublicId.replace(/\.[^/.]+$/, '');
+    return preserveExtension ? urlOrPublicId : urlOrPublicId.replace(/\.[^/.]+$/, '');
   }
 
   try {
@@ -40,14 +40,14 @@ export function extractPublicId(urlOrPublicId: string): string | null {
     const vatIdx = pathAfterUpload.indexOf('vat-lms/');
     if (vatIdx !== -1) {
       const idWithExt = pathAfterUpload.substring(vatIdx);
-      return idWithExt.replace(/\.[^/.]+$/, '');
+      return preserveExtension ? idWithExt : idWithExt.replace(/\.[^/.]+$/, '');
     }
 
     // Otherwise strip version prefix e.g. v1790682472/ and any transformation segments
     const segments = pathAfterUpload.split('/');
     const filteredSegments = segments.filter(seg => !/^v\d+$/.test(seg) && !seg.includes(','));
     const joined = filteredSegments.join('/');
-    return joined.replace(/\.[^/.]+$/, '');
+    return preserveExtension ? joined : joined.replace(/\.[^/.]+$/, '');
   } catch {
     return null;
   }
@@ -182,7 +182,9 @@ export async function deleteFromCloudinary(
     return false;
   }
 
-  const publicId = extractPublicId(urlOrPublicId);
+  const isRawAsset = resourceType === 'raw' || urlOrPublicId.includes('/raw/upload/');
+  const effectiveResourceType = isRawAsset ? 'raw' : resourceType;
+  const publicId = extractPublicId(urlOrPublicId, isRawAsset);
   if (!publicId) return false;
 
   configureCloudinary();
@@ -190,7 +192,7 @@ export async function deleteFromCloudinary(
   try {
     console.log(`🗑️ Deleting asset from Cloudinary: ${publicId}`);
     const result = await cloudinary.uploader.destroy(publicId, {
-      resource_type: resourceType,
+      resource_type: effectiveResourceType,
       invalidate: true,
     });
     console.log(`✅ Cloudinary deletion response for ${publicId}:`, result);

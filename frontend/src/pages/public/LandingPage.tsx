@@ -305,60 +305,12 @@ export const LandingPage: React.FC = () => {
                       key={`course-skeleton-${n}`}
                       className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-2xs p-5 sm:p-6 space-y-4 animate-pulse"
                     >
-                      <div className="p-5 sm:p-6 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded">
-                              {c.duration || '16 Weeks'}
-                            </span>
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                              CPD Accredited
-                            </span>
-                            {c.introType && c.introType !== 'none' && (
-                              <span className="text-[10px] font-black uppercase tracking-wider text-sky-900 bg-sky-50 border border-sky-200 px-2.5 py-0.5 rounded">
-                                {c.introType === 'video' ? 'Free Intro Video Included' : 'Free Intro Document Included'}
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-lg font-black text-amber-600 font-mono">
-                            £{fee.toFixed(2)} GBP
-                          </span>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <div className="h-5 w-20 bg-amber-100/70 rounded" />
+                          <div className="h-5 w-24 bg-emerald-100/70 rounded" />
                         </div>
-
-                        <div>
-                          <h3 className="text-base sm:text-lg font-extrabold text-[#0A192F] leading-snug">
-                            {c.title || c.name}
-                          </h3>
-                          <p className="text-xs sm:text-sm text-slate-500 leading-relaxed mt-1">
-                            {c.shortDescription || c.description}
-                          </p>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-1">
-                          <span className="flex items-center space-x-1.5 font-medium text-slate-700">
-                            <BookOpen className="w-3.5 h-3.5 text-amber-600" />
-                            <span>{c.modules?.length || 0} Core Modules</span>
-                          </span>
-                          <span>•</span>
-                          <span className="flex items-center space-x-1.5 font-medium text-slate-700">
-                            <Award className="w-3.5 h-3.5 text-amber-600" />
-                            <span>Official Certificate</span>
-                          </span>
-                          <span>•</span>
-                          <span className="text-slate-500">
-                            Self-Paced 24/7 Access
-                          </span>
-                        </div>
-
-                        {/* Public Free Course Introduction (Video or Document) displayed directly per course */}
-                        {c.introType && c.introType !== 'none' && (
-                          <div
-                            className="pt-2"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <CourseIntroViewer course={c} compact />
-                          </div>
-                        )}
+                        <div className="h-6 w-24 bg-amber-100/80 rounded" />
                       </div>
                       <div className="space-y-2">
                         <div className="h-5 w-3/4 bg-slate-200 rounded" />
@@ -438,13 +390,18 @@ export const LandingPage: React.FC = () => {
                       >
                         <div className="p-5 sm:p-6 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center space-x-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded">
                                 {c.duration || '16 Weeks'}
                               </span>
                               <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
                                 CPD Accredited
                               </span>
+                              {c.introType && c.introType !== 'none' && (
+                                <span className="text-[10px] font-black uppercase tracking-wider text-sky-900 bg-sky-50 border border-sky-200 px-2.5 py-0.5 rounded">
+                                  {c.introType === 'video' ? 'Free Intro Video Included' : 'Free Intro Document Included'}
+                                </span>
+                              )}
                             </div>
                             <span className="text-lg font-black text-amber-600 font-mono">
                               £{fee.toFixed(2)} GBP
@@ -475,6 +432,16 @@ export const LandingPage: React.FC = () => {
                               Self-Paced 24/7 Access
                             </span>
                           </div>
+
+                          {/* Public Free Course Introduction (Video or Document) displayed directly per course */}
+                          {c.introType && c.introType !== 'none' && (
+                            <div
+                              className="pt-2"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <CourseIntroViewer course={c} compact />
+                            </div>
+                          )}
                         </div>
 
                         <div className="p-3.5 sm:px-6 bg-slate-50/80 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">

@@ -5,17 +5,31 @@ import { uploadDocument } from '../services/storage.service.js';
 import { Role, SubmissionStatus } from '@prisma/client';
 import { sendAssignmentEvaluationEmail } from '../services/email.service.js';
 import { AuthRequest } from '../middlewares/auth.middleware.js';
+import { getEnrolledCourseIds } from './course.controller.js';
 
 export async function getAssignments(req: Request, res: Response): Promise<void> {
   try {
     const moduleId = req.query.moduleId as string | undefined;
     const courseId = req.query.courseId as string | undefined;
+    const user = (req as AuthRequest).user;
+    const isAdmin = user?.role === Role.ADMIN;
 
     let whereClause: any = {};
     if (moduleId) {
       whereClause.moduleId = moduleId;
     }
-    if (courseId) {
+    if (!isAdmin && user?.userId) {
+      const enrolledIds = await getEnrolledCourseIds(user.userId);
+      if (courseId) {
+        if (!enrolledIds.has(courseId)) {
+          sendSuccess(res, [], 'Assignments retrieved successfully');
+          return;
+        }
+        whereClause.module = { courseId };
+      } else {
+        whereClause.module = { courseId: { in: Array.from(enrolledIds) } };
+      }
+    } else if (courseId) {
       whereClause.module = { courseId };
     }
 
@@ -78,6 +92,18 @@ export async function getModuleAssignment(req: AuthRequest, res: Response): Prom
     const moduleId = req.params.moduleId as string;
     const user = req.user;
     const isAdmin = user?.role === Role.ADMIN;
+
+    if (!isAdmin && user?.userId) {
+      const mod = await prisma.module.findUnique({ where: { id: moduleId }, select: { courseId: true } });
+      if (mod) {
+        const enrolledIds = await getEnrolledCourseIds(user.userId);
+        if (!enrolledIds.has(mod.courseId)) {
+          sendError(res, 'Enrollment and payment required to access module assignments.', 403);
+          return;
+        }
+      }
+    }
+
     const assignment = await prisma.assignment.findFirst({
       where: { moduleId },
       include: {
@@ -292,14 +318,29 @@ export async function submitAssignment(req: Request, res: Response): Promise<voi
       return;
     }
 
-    let assignment = await prisma.assignment.findUnique({ where: { id: idParam } });
+    let assignment = await prisma.assignment.findUnique({
+      where: { id: idParam },
+      include: { module: { select: { courseId: true } } },
+    });
     if (!assignment) {
-      assignment = await prisma.assignment.findFirst({ where: { moduleId: idParam } });
+      assignment = await prisma.assignment.findFirst({
+        where: { moduleId: idParam },
+        include: { module: { select: { courseId: true } } },
+      });
     }
 
     if (!assignment) {
       sendError(res, 'Assignment not found', 404);
       return;
+    }
+
+    const userRole = (req as AuthRequest).user?.role;
+    if (userRole !== Role.ADMIN) {
+      const enrolledIds = await getEnrolledCourseIds(userId);
+      if (!enrolledIds.has(assignment.module.courseId)) {
+        sendError(res, 'Enrollment and payment required to submit course assignments.', 403);
+        return;
+      }
     }
 
     const existing = await prisma.submission.findFirst({

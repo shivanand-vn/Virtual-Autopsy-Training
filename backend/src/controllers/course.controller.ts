@@ -1,10 +1,11 @@
 import { Request, Response } from 'express';
+import mammoth from 'mammoth';
 import { prisma } from '../config/prisma.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { generateBunnyStreamToken, createBunnyVideo, uploadBunnyVideoBuffer, deleteBunnyVideo } from '../services/bunny.service.js';
 import { uploadToCloudinary, deleteFromCloudinary } from '../services/cloudinary.service.js';
 import { env } from '../config/env.js';
-import { CourseStatus, Role } from '@prisma/client';
+import { CourseStatus, EnrollmentStatus, IntroContentType, Role } from '@prisma/client';
 import { cacheGet, cacheSet, cacheDelByPrefix } from '../services/redis.service.js';
 
 export async function invalidateCourseCache(): Promise<void> {
@@ -13,6 +14,158 @@ export async function invalidateCourseCache(): Promise<void> {
   } catch (err: any) {
     console.warn('[Cache Invalidation] Notice:', err?.message || err);
   }
+}
+
+/**
+ * Basic HTML sanitizer for Mammoth-converted .docx introduction content
+ */
+function sanitizeExtractedHtml(html: string): string {
+  if (!html) return '';
+  return html
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/\son\w+=(["']).*?\1/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+/**
+ * Resolves the effective free public introduction media for a course.
+ * Supports explicit course-level intro (Video or .doc/.docx/.pdf Document)
+ * AND preserves backward compatibility for existing courses where Module 1 is marked isFreePreview.
+ */
+export function resolveCourseIntro(course: any) {
+  const modules = (course.modules || []) as any[];
+  const hasExplicitVideo = course.introType === IntroContentType.VIDEO && (course.introVideoUrl || course.introBunnyVideoId);
+  const hasExplicitDoc = course.introType === IntroContentType.DOCUMENT && (course.introDocumentUrl || course.introDocumentHtml || course.introDescription);
+
+  if (hasExplicitVideo) {
+    return {
+      introType: 'VIDEO' as const,
+      introTitle: course.introTitle || 'Course Introduction',
+      introDescription: course.introDescription || course.shortDescription || null,
+      introVideoUrl: signBunnyEmbedUrlIfNeeded(course.introVideoUrl, course.introBunnyVideoId),
+      introBunnyVideoId: course.introBunnyVideoId || null,
+      introDocumentUrl: null,
+      introDocumentName: null,
+      introDocumentMimeType: null,
+      introDocumentHtml: null,
+    };
+  }
+
+  if (hasExplicitDoc) {
+    return {
+      introType: 'DOCUMENT' as const,
+      introTitle: course.introTitle || 'Course Introduction',
+      introDescription: course.introDescription || course.shortDescription || null,
+      introVideoUrl: null,
+      introBunnyVideoId: null,
+      introDocumentUrl: course.introDocumentUrl || null,
+      introDocumentName: course.introDocumentName || null,
+      introDocumentMimeType: course.introDocumentMimeType || null,
+      introDocumentHtml: course.introDocumentHtml || null,
+    };
+  }
+
+  // Fallback for existing courses whose first module itself is marked as free preview (do not alter original modules)
+  const previewMod = modules.find((m: any) => Boolean(m.isFreePreview));
+  if (previewMod) {
+    const firstRes = (previewMod.resources || [])[0];
+    if (firstRes) {
+      if (firstRes.type === 'VIDEO_STREAM' && (firstRes.videoUrl || firstRes.bunnyVideoId)) {
+        return {
+          introType: 'VIDEO' as const,
+          introTitle: previewMod.title || firstRes.title || 'Course Introduction',
+          introDescription: previewMod.description || firstRes.description || course.shortDescription || null,
+          introVideoUrl: signBunnyEmbedUrlIfNeeded(firstRes.videoUrl, firstRes.bunnyVideoId),
+          introBunnyVideoId: firstRes.bunnyVideoId || null,
+          introDocumentUrl: null,
+          introDocumentName: null,
+          introDocumentMimeType: null,
+          introDocumentHtml: null,
+        };
+      }
+
+      if (firstRes.fileUrl || firstRes.content || firstRes.description) {
+        return {
+          introType: 'DOCUMENT' as const,
+          introTitle: previewMod.title || firstRes.title || 'Course Introduction',
+          introDescription: firstRes.content || previewMod.description || firstRes.description || null,
+          introVideoUrl: null,
+          introBunnyVideoId: null,
+          introDocumentUrl: firstRes.fileUrl || null,
+          introDocumentName: firstRes.fileUrl ? firstRes.fileUrl.split('/').pop()?.split('?')[0] : null,
+          introDocumentMimeType: firstRes.fileUrl?.toLowerCase().endsWith('.pdf') ? 'application/pdf' : null,
+          introDocumentHtml: null,
+        };
+      }
+    }
+  }
+
+  return {
+    introType: 'NONE' as const,
+    introTitle: course.introTitle || null,
+    introDescription: course.introDescription || null,
+    introVideoUrl: null,
+    introBunnyVideoId: null,
+    introDocumentUrl: null,
+    introDocumentName: null,
+    introDocumentMimeType: null,
+    introDocumentHtml: null,
+  };
+}
+
+/**
+ * Fetch set of courseIds for which a student holds an ACTIVE or COMPLETED enrollment
+ */
+export async function getEnrolledCourseIds(userId: string): Promise<Set<string>> {
+  const enrollments = await prisma.enrollment.findMany({
+    where: {
+      userId,
+      status: { in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.COMPLETED] },
+    },
+    select: { courseId: true },
+  });
+  return new Set(enrollments.map((e) => e.courseId));
+}
+
+/**
+ * Strips paid resource media URLs/content for un-enrolled callers while preserving
+ * free course introduction media and locked syllabus outline.
+ */
+function redactPaidModulesForUnenrolled(modules: any[]) {
+  return (modules || []).map((m: any) => {
+    const isModPreview = Boolean(m.isFreePreview);
+    return {
+      ...m,
+      isLocked: !isModPreview,
+      assignments: [],
+      resources: (m.resources || []).map((r: any) =>
+        isModPreview
+          ? {
+              ...r,
+              description: r.description || r.content || null,
+              content: r.content || r.description || null,
+              videoUrl: signBunnyEmbedUrlIfNeeded(r.videoUrl, r.bunnyVideoId),
+              isLocked: false,
+            }
+          : {
+              id: r.id,
+              moduleId: r.moduleId,
+              title: r.title,
+              description: r.description ? String(r.description).slice(0, 160) : null,
+              type: r.type,
+              durationSeconds: r.durationSeconds,
+              order: r.order,
+              status: r.status,
+              isLocked: true,
+              videoUrl: null,
+              bunnyVideoId: null,
+              fileUrl: null,
+              content: null,
+            }
+      ),
+    };
+  });
 }
 
 export function signBunnyEmbedUrlIfNeeded(url: string | null | undefined, videoId?: string | null): string {
@@ -74,6 +227,7 @@ export async function getAllCourses(req: Request, res: Response): Promise<void> 
     }
 
     const userId = (req as any).user?.userId;
+    const enrolledIds = !isAdmin && userId ? await getEnrolledCourseIds(userId) : new Set<string>();
     const userSubmissions = userId
       ? await prisma.submission.findMany({
           where: { userId },
@@ -82,42 +236,60 @@ export async function getAllCourses(req: Request, res: Response): Promise<void> 
       : [];
     const subMap = new Map<string, any>(userSubmissions.map((s) => [s.assignmentId, s]));
 
-    const mappedCourses = (courses as any[]).map((c: any) => ({
-      ...c,
-      modules: ((c.modules || []) as any[]).map((m: any) => ({
-        ...m,
-        resources: ((m.resources || []) as any[]).map((r: any) => ({
-          ...r,
-          description: r.description || r.content || null,
-          content: r.content || r.description || null,
-          videoUrl: signBunnyEmbedUrlIfNeeded(r.videoUrl, r.bunnyVideoId),
+    const mappedCourses = (courses as any[]).map((c: any) => {
+      const isEnrolled = isAdmin || enrolledIds.has(c.id);
+      const resolvedIntro = resolveCourseIntro(c);
+
+      if (!isEnrolled) {
+        return {
+          ...c,
+          ...resolvedIntro,
+          isEnrolled: false,
+          modules: redactPaidModulesForUnenrolled(c.modules || []),
+        };
+      }
+
+      return {
+        ...c,
+        ...resolvedIntro,
+        isEnrolled: true,
+        modules: ((c.modules || []) as any[]).map((m: any) => ({
+          ...m,
+          isLocked: false,
+          resources: ((m.resources || []) as any[]).map((r: any) => ({
+            ...r,
+            description: r.description || r.content || null,
+            content: r.content || r.description || null,
+            videoUrl: signBunnyEmbedUrlIfNeeded(r.videoUrl, r.bunnyVideoId),
+            isLocked: false,
+          })),
+          assignments: ((m as any).assignments || []).map((asgn: any) => {
+            const userSub = subMap.get(asgn.id);
+            return {
+              ...asgn,
+              submissionStatus: userSub
+                ? userSub.status === 'GRADED'
+                  ? 'graded'
+                  : userSub.status === 'RESUBMISSION_REQUESTED'
+                  ? 'rejected'
+                  : 'submitted'
+                : 'pending',
+              submittedFileUrl: userSub?.fileUrl || null,
+              submittedFileName: userSub
+                ? (() => {
+                    const raw = (userSub.fileUrl.split('/').pop()?.split('?')[0] || '').replace(/^[a-f0-9-]+_\d+_/, '');
+                    return raw.toLowerCase().endsWith('.pdf') ? raw : `${raw}.pdf`;
+                  })()
+                : null,
+              submittedAt: userSub?.submittedAt ? new Date(userSub.submittedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : null,
+              score: userSub?.score ?? null,
+              feedback: userSub?.feedback ?? null,
+              studentResponseText: (userSub as any)?.responseText ?? null,
+            };
+          }),
         })),
-        assignments: ((m as any).assignments || []).map((asgn: any) => {
-          const userSub = subMap.get(asgn.id);
-          return {
-            ...asgn,
-            submissionStatus: userSub
-              ? userSub.status === 'GRADED'
-                ? 'graded'
-                : userSub.status === 'RESUBMISSION_REQUESTED'
-                ? 'rejected'
-                : 'submitted'
-              : 'pending',
-            submittedFileUrl: userSub?.fileUrl || null,
-            submittedFileName: userSub
-              ? (() => {
-                  const raw = (userSub.fileUrl.split('/').pop()?.split('?')[0] || '').replace(/^[a-f0-9-]+_\d+_/, '');
-                  return raw.toLowerCase().endsWith('.pdf') ? raw : `${raw}.pdf`;
-                })()
-              : null,
-            submittedAt: userSub?.submittedAt ? new Date(userSub.submittedAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) : null,
-            score: userSub?.score ?? null,
-            feedback: userSub?.feedback ?? null,
-            studentResponseText: (userSub as any)?.responseText ?? null,
-          };
-        }),
-      })),
-    }));
+      };
+    });
 
     sendSuccess(res, mappedCourses, 'Courses retrieved successfully');
   } catch (error: any) {
@@ -167,6 +339,24 @@ export async function getCourseById(req: Request, res: Response): Promise<void> 
 
     if (!isAdmin && course.status !== CourseStatus.PUBLISHED) {
       sendError(res, 'Course is not published', 403);
+      return;
+    }
+
+    const enrolledIds = !isAdmin && userId ? await getEnrolledCourseIds(userId) : new Set<string>();
+    const isEnrolled = isAdmin || enrolledIds.has(courseId);
+    const resolvedIntro = resolveCourseIntro(course);
+
+    if (!isEnrolled) {
+      sendSuccess(
+        res,
+        {
+          ...course,
+          ...resolvedIntro,
+          isEnrolled: false,
+          modules: redactPaidModulesForUnenrolled((course as any).modules || []),
+        },
+        'Course details retrieved (preview only)'
+      );
       return;
     }
 
@@ -239,6 +429,8 @@ export async function getCourseById(req: Request, res: Response): Promise<void> 
       res,
       {
         ...course,
+        ...resolvedIntro,
+        isEnrolled: true,
         modules: modulesWithLockStatus,
       },
       'Course details retrieved'
@@ -291,7 +483,27 @@ function isDisallowedExternalThumbnailLink(url: string | null | undefined): bool
 
 export async function createCourse(req: Request, res: Response): Promise<void> {
   try {
-    const { title, shortDescription, description, duration, thumbnailUrl, status, fee, currency, isPublishedOnLanding, order } = req.body;
+    const {
+      title,
+      shortDescription,
+      description,
+      duration,
+      thumbnailUrl,
+      status,
+      fee,
+      currency,
+      isPublishedOnLanding,
+      order,
+      introType,
+      introTitle,
+      introDescription,
+      introVideoUrl,
+      introBunnyVideoId,
+      introDocumentUrl,
+      introDocumentName,
+      introDocumentMimeType,
+      introDocumentHtml,
+    } = req.body;
 
     if (!title || !description) {
       sendError(res, 'Course title and description are required', 400);
@@ -302,6 +514,25 @@ export async function createCourse(req: Request, res: Response): Promise<void> {
       sendError(res, 'Direct linking to external images is not permitted. Please upload the course thumbnail directly through the application.', 400);
       return;
     }
+
+    if (introVideoUrl && isDisallowedExternalVideoLink(introVideoUrl)) {
+      sendError(res, 'Direct linking to external video platforms is not permitted. Please upload the introduction video directly through the application.', 400);
+      return;
+    }
+
+    const normalizedIntroType =
+      introType === 'VIDEO' || introType === 'video'
+        ? IntroContentType.VIDEO
+        : introType === 'DOCUMENT' || introType === 'document'
+        ? IntroContentType.DOCUMENT
+        : IntroContentType.NONE;
+
+    const effectiveIntroBunnyId =
+      introBunnyVideoId || (introVideoUrl?.match(/embed\/\d+\/([a-zA-Z0-9-]+)/)?.[1]) || null;
+    const signedIntroVideoUrl =
+      normalizedIntroType === IntroContentType.VIDEO && introVideoUrl
+        ? signBunnyEmbedUrlIfNeeded(introVideoUrl, effectiveIntroBunnyId)
+        : null;
 
     const courseCount = await prisma.course.count();
     const newCourse = await prisma.course.create({
@@ -316,6 +547,18 @@ export async function createCourse(req: Request, res: Response): Promise<void> {
         currency: currency || 'GBP',
         isPublishedOnLanding: isPublishedOnLanding !== undefined ? Boolean(isPublishedOnLanding) : true,
         order: order !== undefined && !isNaN(Number(order)) ? Number(order) : courseCount + 1,
+        introType: normalizedIntroType,
+        introTitle: introTitle || null,
+        introDescription: introDescription || null,
+        introVideoUrl: signedIntroVideoUrl,
+        introBunnyVideoId: normalizedIntroType === IntroContentType.VIDEO ? effectiveIntroBunnyId : null,
+        introDocumentUrl: normalizedIntroType === IntroContentType.DOCUMENT ? (introDocumentUrl || null) : null,
+        introDocumentName: normalizedIntroType === IntroContentType.DOCUMENT ? (introDocumentName || null) : null,
+        introDocumentMimeType: normalizedIntroType === IntroContentType.DOCUMENT ? (introDocumentMimeType || null) : null,
+        introDocumentHtml:
+          normalizedIntroType === IntroContentType.DOCUMENT && introDocumentHtml
+            ? sanitizeExtractedHtml(introDocumentHtml)
+            : null,
       },
       include: {
         modules: true,
@@ -332,7 +575,27 @@ export async function createCourse(req: Request, res: Response): Promise<void> {
 export async function updateCourse(req: Request, res: Response): Promise<void> {
   try {
     const courseId = req.params.id as string;
-    const { title, shortDescription, description, duration, thumbnailUrl, status, fee, currency, isPublishedOnLanding, order } = req.body;
+    const {
+      title,
+      shortDescription,
+      description,
+      duration,
+      thumbnailUrl,
+      status,
+      fee,
+      currency,
+      isPublishedOnLanding,
+      order,
+      introType,
+      introTitle,
+      introDescription,
+      introVideoUrl,
+      introBunnyVideoId,
+      introDocumentUrl,
+      introDocumentName,
+      introDocumentMimeType,
+      introDocumentHtml,
+    } = req.body;
 
     const existing = await prisma.course.findUnique({ where: { id: courseId } });
     if (!existing) {
@@ -344,6 +607,32 @@ export async function updateCourse(req: Request, res: Response): Promise<void> {
       sendError(res, 'Direct linking to external images is not permitted. Please upload the course thumbnail directly through the application.', 400);
       return;
     }
+
+    if (introVideoUrl && isDisallowedExternalVideoLink(introVideoUrl)) {
+      sendError(res, 'Direct linking to external video platforms is not permitted. Please upload the introduction video directly through the application.', 400);
+      return;
+    }
+
+    const normalizedIntroType =
+      introType !== undefined
+        ? introType === 'VIDEO' || introType === 'video'
+          ? IntroContentType.VIDEO
+          : introType === 'DOCUMENT' || introType === 'document'
+          ? IntroContentType.DOCUMENT
+          : IntroContentType.NONE
+        : undefined;
+
+    const effectiveIntroBunnyId =
+      introBunnyVideoId !== undefined
+        ? introBunnyVideoId
+        : introVideoUrl?.match(/embed\/\d+\/([a-zA-Z0-9-]+)/)?.[1] || existing.introBunnyVideoId;
+
+    const signedIntroVideoUrl =
+      introVideoUrl !== undefined
+        ? introVideoUrl
+          ? signBunnyEmbedUrlIfNeeded(introVideoUrl, effectiveIntroBunnyId)
+          : null
+        : undefined;
 
     const updated = await prisma.course.update({
       where: { id: courseId },
@@ -358,6 +647,17 @@ export async function updateCourse(req: Request, res: Response): Promise<void> {
         ...(currency !== undefined && { currency }),
         ...(isPublishedOnLanding !== undefined && { isPublishedOnLanding: Boolean(isPublishedOnLanding) }),
         ...(order !== undefined && !isNaN(Number(order)) && { order: Number(order) }),
+        ...(normalizedIntroType !== undefined && { introType: normalizedIntroType }),
+        ...(introTitle !== undefined && { introTitle }),
+        ...(introDescription !== undefined && { introDescription }),
+        ...(signedIntroVideoUrl !== undefined && { introVideoUrl: signedIntroVideoUrl }),
+        ...(effectiveIntroBunnyId !== undefined && { introBunnyVideoId: effectiveIntroBunnyId }),
+        ...(introDocumentUrl !== undefined && { introDocumentUrl }),
+        ...(introDocumentName !== undefined && { introDocumentName }),
+        ...(introDocumentMimeType !== undefined && { introDocumentMimeType }),
+        ...(introDocumentHtml !== undefined && {
+          introDocumentHtml: introDocumentHtml ? sanitizeExtractedHtml(introDocumentHtml) : null,
+        }),
       },
     });
 
@@ -386,7 +686,7 @@ export async function deleteCourse(req: Request, res: Response): Promise<void> {
 export async function createModule(req: Request, res: Response): Promise<void> {
   try {
     const courseId = req.params.courseId as string;
-    const { title, subtitle, description, duration, durationMinutes, cmeCredits, status } = req.body;
+    const { title, subtitle, description, duration, durationMinutes, cmeCredits, status, isFreePreview } = req.body;
 
     if (!title) {
       sendError(res, 'Module title is required', 400);
@@ -405,6 +705,7 @@ export async function createModule(req: Request, res: Response): Promise<void> {
         cmeCredits: cmeCredits || 4,
         order: moduleCount + 1,
         status: status === 'DRAFT' ? CourseStatus.DRAFT : CourseStatus.PUBLISHED,
+        ...(isFreePreview !== undefined && { isFreePreview: Boolean(isFreePreview) }),
       },
       include: {
         resources: true,
@@ -421,7 +722,7 @@ export async function createModule(req: Request, res: Response): Promise<void> {
 export async function updateModule(req: Request, res: Response): Promise<void> {
   try {
     const moduleId = req.params.moduleId as string;
-    const { title, subtitle, description, duration, durationMinutes, cmeCredits, status, order } = req.body;
+    const { title, subtitle, description, duration, durationMinutes, cmeCredits, status, order, isFreePreview } = req.body;
 
     const existing = await prisma.module.findUnique({ where: { id: moduleId } });
     if (!existing) {
@@ -440,6 +741,7 @@ export async function updateModule(req: Request, res: Response): Promise<void> {
         ...(cmeCredits !== undefined && { cmeCredits: Number(cmeCredits) }),
         ...(status && { status }),
         ...(order !== undefined && { order: Number(order) }),
+        ...(isFreePreview !== undefined && { isFreePreview: Boolean(isFreePreview) }),
       },
     });
 
@@ -617,8 +919,17 @@ export async function getVideoStreamToken(req: Request, res: Response): Promise<
       return;
     }
 
-    // Enforce sequential gating if student
-    if (!isAdmin && targetModule.order > 1) {
+    // Enforce paid enrollment gating unless admin or module is marked free intro preview
+    if (!isAdmin && !targetModule.isFreePreview) {
+      const enrolledIds = await getEnrolledCourseIds(user.userId);
+      if (!enrolledIds.has(targetModule.courseId)) {
+        sendError(res, 'Enrollment and tuition payment required to access paid module content.', 403);
+        return;
+      }
+    }
+
+    // Enforce sequential gating if student (on paid modules)
+    if (!isAdmin && !targetModule.isFreePreview && targetModule.order > 1) {
       const priorModules = targetModule.course.modules.filter((m) => m.order < targetModule.order);
       const priorModuleIds = priorModules.map((m) => m.id);
 
@@ -705,7 +1016,14 @@ export async function uploadCourseMediaHandler(req: Request, res: Response): Pro
       return;
     }
 
+    const ext = req.file.originalname?.split('.').pop()?.toLowerCase() || '';
     const isVideo = req.file.mimetype.startsWith('video/');
+    const isPdf = req.file.mimetype === 'application/pdf' || ext === 'pdf';
+    const isWordDoc =
+      req.file.mimetype === 'application/msword' ||
+      req.file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+      ext === 'doc' ||
+      ext === 'docx';
 
     if (isVideo) {
       // 1. VIDEOS ARE UPLOADED TO SECURE STREAMING STORAGE
@@ -758,11 +1076,11 @@ export async function uploadCourseMediaHandler(req: Request, res: Response): Pro
         }
         throw uploadErr;
       }
-    } else if (req.file.mimetype === 'application/pdf') {
+    } else if (isPdf || isWordDoc) {
       const sanitizedName = req.file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
       const fileName = `${Date.now()}-${sanitizedName}`;
 
-      console.log(`[Media Upload] Uploading course document PDF: ${req.file.originalname}...`);
+      console.log(`[Media Upload] Uploading course document (${ext.toUpperCase()}): ${req.file.originalname}...`);
 
       const mediaUrl = await uploadToCloudinary(
         req.file.buffer,
@@ -772,7 +1090,19 @@ export async function uploadCourseMediaHandler(req: Request, res: Response): Pro
         'raw'
       );
 
-      console.log(`[Media Upload] PDF successfully uploaded to storage: ${mediaUrl}`);
+      let extractedHtml: string | undefined;
+      if (ext === 'docx' || req.file.mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+        try {
+          const result = await mammoth.convertToHtml({ buffer: req.file.buffer });
+          if (result?.value) {
+            extractedHtml = sanitizeExtractedHtml(result.value);
+          }
+        } catch (parseErr) {
+          console.warn('[Media Upload] Mammoth .docx HTML preview extraction warning:', parseErr);
+        }
+      }
+
+      console.log(`[Media Upload] Document successfully uploaded to storage: ${mediaUrl}`);
 
       sendSuccess(
         res,
@@ -780,10 +1110,11 @@ export async function uploadCourseMediaHandler(req: Request, res: Response): Pro
           url: mediaUrl,
           provider: 'cloudinary',
           fileName: req.file.originalname,
-          mimeType: req.file.mimetype,
+          mimeType: req.file.mimetype || (ext === 'docx' ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : ext === 'doc' ? 'application/msword' : 'application/pdf'),
           size: req.file.size,
+          ...(extractedHtml ? { extractedHtml } : {}),
         },
-        'PDF document uploaded successfully'
+        `${isWordDoc ? 'Word' : 'PDF'} document uploaded successfully`
       );
     } else {
       // 2. THUMBNAILS AND IMAGES ARE UPLOADED TO CLOUD STORAGE
@@ -842,8 +1173,9 @@ export async function deleteCourseMediaHandler(req: Request, res: Response): Pro
 
     // 2. Delete from Cloudinary if it is a Cloudinary asset
     if (provider === 'cloudinary' || (url && url.includes('cloudinary.com'))) {
-      const isVideo = url.includes('/video/');
-      deleted = await deleteFromCloudinary(url, isVideo ? 'video' : 'image');
+      const isVideo = url?.includes('/video/');
+      const isRaw = url?.includes('/raw/upload/') || /\.(pdf|docx?)(\?|$)/i.test(url || '');
+      deleted = await deleteFromCloudinary(url, isVideo ? 'video' : isRaw ? 'raw' : 'image');
       console.log(`[Media Delete] Deleted Cloudinary asset: ${deleted}`);
     }
 
@@ -857,9 +1189,42 @@ export async function deleteCourseMediaHandler(req: Request, res: Response): Pro
 export async function getVideoStreamTokenByVideoId(req: Request, res: Response): Promise<void> {
   try {
     const videoId = req.params.videoId as string;
+    const user = (req as any).user;
     if (!videoId) {
       sendError(res, 'Video ID is required', 400);
       return;
+    }
+
+    const isAdmin = user?.role === Role.ADMIN;
+    if (!isAdmin) {
+      // Allow if it is a free course intro or belongs to a free preview module or enrolled course
+      const publicIntroCourse = await prisma.course.findFirst({
+        where: {
+          status: CourseStatus.PUBLISHED,
+          OR: [
+            { introBunnyVideoId: videoId },
+            { modules: { some: { isFreePreview: true, resources: { some: { bunnyVideoId: videoId } } } } },
+          ],
+        },
+        select: { id: true },
+      });
+
+      if (!publicIntroCourse) {
+        const resourceMatch = await prisma.resource.findFirst({
+          where: { bunnyVideoId: videoId },
+          select: { module: { select: { courseId: true, isFreePreview: true } } },
+        });
+        const courseIdForVideo = resourceMatch?.module?.courseId;
+        if (!courseIdForVideo) {
+          sendError(res, 'Access denied to stream video.', 403);
+          return;
+        }
+        const enrolledIds = user?.userId ? await getEnrolledCourseIds(user.userId) : new Set<string>();
+        if (!enrolledIds.has(courseIdForVideo)) {
+          sendError(res, 'Enrollment and payment required to watch this video.', 403);
+          return;
+        }
+      }
     }
 
     const tokenData = generateBunnyStreamToken(videoId, 365 * 24 * 3600);
@@ -871,11 +1236,11 @@ export async function getVideoStreamTokenByVideoId(req: Request, res: Response):
 
 export async function getPublicCourses(req: Request, res: Response): Promise<void> {
   try {
-    const cacheKey = 'cache:course:public:list';
+    const cacheKey = 'cache:course:public:list:v2';
     let courses = await cacheGet<any[]>(cacheKey);
 
     if (!courses) {
-      courses = await prisma.course.findMany({
+      const rawCourses = await prisma.course.findMany({
         where: {
           status: CourseStatus.PUBLISHED,
           isPublishedOnLanding: true,
@@ -892,18 +1257,20 @@ export async function getPublicCourses(req: Request, res: Response): Promise<voi
               resources: {
                 where: { status: CourseStatus.PUBLISHED },
                 orderBy: { order: 'asc' },
-                select: {
-                  id: true,
-                  title: true,
-                  description: true,
-                  type: true,
-                  durationSeconds: true,
-                  order: true,
-                },
               },
             },
           },
         },
+      });
+
+      courses = rawCourses.map((c) => {
+        const resolvedIntro = resolveCourseIntro(c);
+        return {
+          ...c,
+          ...resolvedIntro,
+          isEnrolled: false,
+          modules: redactPaidModulesForUnenrolled(c.modules),
+        };
       });
 
       if (courses) {
@@ -920,11 +1287,11 @@ export async function getPublicCourses(req: Request, res: Response): Promise<voi
 export async function getPublicCourseById(req: Request, res: Response): Promise<void> {
   try {
     const courseId = req.params.id as string;
-    const cacheKey = `cache:course:public:detail:${courseId}`;
+    const cacheKey = `cache:course:public:detail:v2:${courseId}`;
     let course = await cacheGet<any>(cacheKey);
 
     if (!course) {
-      course = await prisma.course.findFirst({
+      const rawCourse = await prisma.course.findFirst({
         where: {
           id: courseId,
           status: CourseStatus.PUBLISHED,
@@ -938,21 +1305,20 @@ export async function getPublicCourseById(req: Request, res: Response): Promise<
               resources: {
                 where: { status: CourseStatus.PUBLISHED },
                 orderBy: { order: 'asc' },
-                select: {
-                  id: true,
-                  title: true,
-                  description: true,
-                  type: true,
-                  durationSeconds: true,
-                  order: true,
-                },
               },
             },
           },
         },
       });
 
-      if (course) {
+      if (rawCourse) {
+        const resolvedIntro = resolveCourseIntro(rawCourse);
+        course = {
+          ...rawCourse,
+          ...resolvedIntro,
+          isEnrolled: false,
+          modules: redactPaidModulesForUnenrolled(rawCourse.modules),
+        };
         await cacheSet(cacheKey, course, 3600);
       }
     }
@@ -968,6 +1334,52 @@ export async function getPublicCourseById(req: Request, res: Response): Promise<
   }
 }
 
+export async function getPublicIntroStream(req: Request, res: Response): Promise<void> {
+  try {
+    const courseId = req.params.id as string;
+    const rawCourse = await prisma.course.findFirst({
+      where: {
+        id: courseId,
+        status: CourseStatus.PUBLISHED,
+        isPublishedOnLanding: true,
+      },
+      include: {
+        modules: {
+          where: { status: CourseStatus.PUBLISHED },
+          orderBy: { order: 'asc' },
+          include: {
+            resources: {
+              where: { status: CourseStatus.PUBLISHED },
+              orderBy: { order: 'asc' },
+            },
+          },
+        },
+      },
+    });
+
+    if (!rawCourse) {
+      sendError(res, 'Course not found or not available publicly', 404);
+      return;
+    }
+
+    const intro = resolveCourseIntro(rawCourse);
+    if (intro.introType !== 'VIDEO' || !intro.introBunnyVideoId) {
+      sendError(res, 'No public introduction video is configured for this course', 404);
+      return;
+    }
+
+    const streamToken = generateBunnyStreamToken(intro.introBunnyVideoId, 7200);
+    sendSuccess(res, {
+      videoId: intro.introBunnyVideoId,
+      streamUrl: streamToken.streamUrl,
+      embedUrl: streamToken.embedUrl,
+      expiresAt: streamToken.expiresAt,
+    });
+  } catch (error: any) {
+    sendError(res, error.message || 'Failed to retrieve public introduction stream', 500);
+  }
+}
+
 export async function getMyCourses(req: Request, res: Response): Promise<void> {
   try {
     const user = (req as any).user;
@@ -979,7 +1391,7 @@ export async function getMyCourses(req: Request, res: Response): Promise<void> {
     const enrollments = await prisma.enrollment.findMany({
       where: {
         userId: user.userId,
-        status: 'ACTIVE',
+        status: { in: [EnrollmentStatus.ACTIVE, EnrollmentStatus.COMPLETED] },
       },
       include: {
         course: {
@@ -1019,18 +1431,23 @@ export async function getMyCourses(req: Request, res: Response): Promise<void> {
         return {
           ...m,
           isCompleted,
+          isLocked: false,
           lastVideoTimestamp: prog?.lastVideoTimestamp || 0,
           resources: m.resources.map((r) => ({
             ...r,
             videoUrl: signBunnyEmbedUrlIfNeeded(r.videoUrl, r.bunnyVideoId),
+            isLocked: false,
           })),
         };
       });
 
       const progressPercent = totalModules > 0 ? Math.round((completedModules / totalModules) * 100) : 0;
+      const resolvedIntro = resolveCourseIntro(c);
 
       return {
         ...c,
+        ...resolvedIntro,
+        isEnrolled: true,
         enrolledAt: enr.enrolledAt,
         enrollmentStatus: enr.status,
         progressPercent,
@@ -1054,14 +1471,7 @@ export async function getAvailableCourses(req: Request, res: Response): Promise<
       return;
     }
 
-    const userEnrollments = await prisma.enrollment.findMany({
-      where: {
-        userId: user.userId,
-        status: 'ACTIVE',
-      },
-      select: { courseId: true },
-    });
-    const enrolledIds = new Set(userEnrollments.map((e) => e.courseId));
+    const enrolledIds = await getEnrolledCourseIds(user.userId);
 
     const available = await prisma.course.findMany({
       where: {
@@ -1077,25 +1487,27 @@ export async function getAvailableCourses(req: Request, res: Response): Promise<
         modules: {
           where: { status: CourseStatus.PUBLISHED },
           orderBy: { order: 'asc' },
-          select: {
-            id: true,
-            title: true,
-            subtitle: true,
+          include: {
             resources: {
               where: { status: CourseStatus.PUBLISHED },
-              select: {
-                id: true,
-                title: true,
-                durationSeconds: true,
-                type: true,
-              },
+              orderBy: { order: 'asc' },
             },
           },
         },
       },
     });
 
-    sendSuccess(res, available);
+    const formattedAvailable = available.map((c) => {
+      const resolvedIntro = resolveCourseIntro(c);
+      return {
+        ...c,
+        ...resolvedIntro,
+        isEnrolled: false,
+        modules: redactPaidModulesForUnenrolled(c.modules),
+      };
+    });
+
+    sendSuccess(res, formattedAvailable);
   } catch (error: any) {
     sendError(res, error.message || 'Failed to retrieve available courses', 500);
   }

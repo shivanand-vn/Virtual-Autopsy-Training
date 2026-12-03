@@ -16,7 +16,8 @@ import {
   GraduationCap,
   Sparkles,
   Lock,
-  MessageSquare
+  MessageSquare,
+  X
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { useCourse } from '../../context/CourseContext';
@@ -26,6 +27,7 @@ import { RecentDiscussionsWidget } from '../../components/discussions/RecentDisc
 import { CertificateCard } from '../../components/certificate/CertificateCard';
 import { SecurityNoticeModal } from '../../components/auth/SecurityNoticeModal';
 import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
+import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
 import type { Course } from '../../types/course';
 
 export const DashboardPage: React.FC = () => {
@@ -55,6 +57,7 @@ export const DashboardPage: React.FC = () => {
   } = useFinalExams();
 
   const [selectedCourseForPurchase, setSelectedCourseForPurchase] = useState<Course | null>(null);
+  const [selectedIntroCourse, setSelectedIntroCourse] = useState<Course | null>(null);
 
   const [expandedModuleId, setExpandedModuleId] = useState<string | null>(
     activeCourse?.modules[0]?.id || null
@@ -180,7 +183,21 @@ export const DashboardPage: React.FC = () => {
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                      <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                        {ac.introType && ac.introType !== 'none' && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedIntroCourse(ac)}
+                            className="flex-1 sm:flex-initial py-2.5 px-4 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 font-bold text-xs rounded-xl transition-all cursor-pointer flex items-center justify-center space-x-1.5"
+                          >
+                            {ac.introType === 'video' ? (
+                              <PlayCircle className="w-3.5 h-3.5 text-emerald-300" />
+                            ) : (
+                              <FileText className="w-3.5 h-3.5 text-emerald-300" />
+                            )}
+                            <span>{ac.introType === 'video' ? 'Watch Free Intro' : 'View Intro Doc'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => navigate(`/courses/${ac.id}`)}
@@ -669,6 +686,46 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Free Intro Preview Modal */}
+      {selectedIntroCourse && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-fade-in"
+          onClick={() => setSelectedIntroCourse(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                  Free Course Introduction
+                </span>
+                <h3 className="text-lg font-black text-[#0A192F] mt-1">
+                  {selectedIntroCourse.title || selectedIntroCourse.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedIntroCourse(null)}
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <CourseIntroViewer
+              course={selectedIntroCourse}
+              onEnrollClick={() => {
+                const target = selectedIntroCourse;
+                setSelectedIntroCourse(null);
+                setSelectedCourseForPurchase(target);
+              }}
+              enrollLabel={`Enroll & Pay Fee • £${(selectedIntroCourse.fee !== undefined ? Number(selectedIntroCourse.fee) : 750).toFixed(2)}`}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Course Purchase Modal */}
       {selectedCourseForPurchase && (

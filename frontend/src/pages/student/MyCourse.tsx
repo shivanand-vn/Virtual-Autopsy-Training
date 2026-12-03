@@ -29,9 +29,12 @@ import {
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { useCourse } from '../../context/CourseContext';
+import { useAuth } from '../../context/AuthContext';
 import { api } from '../../lib/api';
 import { useCourseProgress } from '../../context/CourseProgressContext';
 import { isEmbedVideoUrl, normalizeVideoUrl } from '../../lib/videoUtils';
+import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
+import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
 
 export const MyCoursePage: React.FC = () => {
   const navigate = useNavigate();
@@ -61,6 +64,18 @@ export const MyCoursePage: React.FC = () => {
   }, [queryCourseId]);
 
   const { getAssessmentResult } = useCourseProgress();
+  const { user } = useAuth();
+  const [showPurchaseModal, setShowPurchaseModal] = useState(false);
+  const [showCourseIntroModal, setShowCourseIntroModal] = useState(false);
+
+  const isAdmin = user?.role === 'ADMIN';
+  const isEnrolledInActiveCourse =
+    isAdmin ||
+    Boolean(
+      activeCourse?.id &&
+        (activeCourse.isEnrolled === true ||
+          myCourses.some((mc) => mc.id === activeCourse.id))
+    );
 
   const hasCourseData = Boolean(activeCourse && activeCourse.modules && activeCourse.modules.length > 0);
   const modules = activeCourse?.modules || [];
@@ -758,7 +773,7 @@ export const MyCoursePage: React.FC = () => {
     }
   };
 
-  if (!hasCourseData) {
+  if (!hasCourseData && isEnrolledInActiveCourse) {
     return (
       <DashboardLayout headerSubtitle="MY COURSE">
         <div className="bg-white rounded-3xl border border-slate-200/80 p-12 text-center space-y-4 max-w-xl mx-auto my-12">
@@ -775,6 +790,93 @@ export const MyCoursePage: React.FC = () => {
             There are currently no active courses available. Once an admin creates and publishes a course, it will appear here.
           </p>
         </div>
+      </DashboardLayout>
+    );
+  }
+
+  if (activeCourse && !isEnrolledInActiveCourse) {
+    const courseFee = activeCourse.fee !== undefined ? Number(activeCourse.fee) : 750.0;
+    return (
+      <DashboardLayout headerSubtitle="COURSE PREVIEW">
+        <div className="max-w-4xl mx-auto space-y-6 pb-12">
+          <div className="bg-[#0A192F] text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-2">
+              <span className="inline-flex items-center space-x-1.5 bg-amber-500/20 border border-amber-400/40 text-amber-300 px-3 py-1 rounded-full text-xs font-bold">
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+                <span>PAID ENROLLMENT REQUIRED</span>
+              </span>
+              <h1 className="text-xl sm:text-2xl font-black text-white">
+                {activeCourse.title || activeCourse.name}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+                {activeCourse.shortDescription || activeCourse.description}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPurchaseModal(true)}
+              className="px-5 py-3 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer shrink-0"
+            >
+              Enroll & Unlock • £{courseFee.toFixed(2)}
+            </button>
+          </div>
+
+          {activeCourse.introType && activeCourse.introType !== 'none' && (
+            <CourseIntroViewer
+              course={activeCourse}
+              onEnrollClick={() => setShowPurchaseModal(true)}
+              enrollLabel={`Enroll & Pay Fee • £${courseFee.toFixed(2)}`}
+            />
+          )}
+
+          <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-extrabold text-[#0A192F]">Course Modules (Paid Access)</h2>
+                <p className="text-xs text-slate-500">Purchase enrollment to unlock all {modules.length} modules, clinical lessons, assignments, and certification.</p>
+              </div>
+              <span className="text-xs font-mono font-bold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
+                £{courseFee.toFixed(2)} GBP
+              </span>
+            </div>
+            <div className="space-y-2.5">
+              {modules.map((mod, idx) => (
+                <div key={mod.id} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                  <div className="flex items-center space-x-3 min-w-0">
+                    <span className="text-[11px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded shrink-0">
+                      MOD {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-[#0A192F] truncate">{mod.title}</p>
+                      <p className="text-[11px] text-slate-500 truncate">{mod.topics.length} Topic{mod.topics.length === 1 ? '' : 's'}</p>
+                    </div>
+                  </div>
+                  {mod.isFreePreview ? (
+                    <span className="text-[10px] font-black uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-0.5 rounded-full shrink-0">
+                      Free Public Intro Above
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center space-x-1 text-[10px] font-bold text-slate-500 bg-white border border-slate-200 px-2.5 py-0.5 rounded-full shrink-0">
+                      <Lock className="w-3 h-3 text-slate-400" />
+                      <span>Locked</span>
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {showPurchaseModal && (
+          <CoursePurchaseModal
+            course={activeCourse}
+            onClose={() => setShowPurchaseModal(false)}
+            onSuccess={async () => {
+              setShowPurchaseModal(false);
+              await refreshCourses();
+            }}
+          />
+        )}
       </DashboardLayout>
     );
   }
@@ -859,6 +961,17 @@ export const MyCoursePage: React.FC = () => {
           </div>
 
           <div className="flex items-center space-x-2">
+            {/* COURSE INTRO BUTTON */}
+            {activeCourse?.introType && activeCourse.introType !== 'none' && (
+              <button
+                onClick={() => setShowCourseIntroModal(true)}
+                className="inline-flex items-center space-x-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-2 rounded-xl transition-colors cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Course Intro</span>
+              </button>
+            )}
+
             {/* CURRICULUM BUTTON */}
             <button
               onClick={() => setShowCurriculumDrawer(true)}
@@ -2357,6 +2470,38 @@ export const MyCoursePage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* COURSE INTRODUCTION MODAL FOR ENROLLED STUDENTS */}
+      {showCourseIntroModal && activeCourse && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs"
+          onClick={() => setShowCourseIntroModal(false)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                  Course Introduction
+                </span>
+                <h3 className="text-lg font-black text-[#0A192F] mt-1">
+                  {activeCourse.title || activeCourse.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCourseIntroModal(false)}
+                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <CourseIntroViewer course={activeCourse} />
+          </div>
+        </div>
+      )}
     </DashboardLayout>
   );
 };

@@ -4,17 +4,14 @@ import {
   Globe,
   BookOpen,
   CheckCircle,
-  CheckSquare,
   Clock,
   Award,
   FileText,
-  ChevronDown,
-  ChevronUp,
   ArrowRight,
-  PlayCircle,
-  Lock,
-  ShieldCheck,
-  Laptop
+  Laptop,
+  Loader2,
+  RefreshCw,
+  AlertCircle
 } from 'lucide-react';
 import { TeamNamesSlider } from '../../components/common/TeamNamesSlider';
 import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
@@ -24,7 +21,14 @@ import { getAuthToken, getStoredUser } from '../../lib/api';
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
-  const { courses, publicCourses } = useCourse();
+  const {
+    courses,
+    publicCourses,
+    isLoading,
+    isPublicLoading,
+    publicCoursesError,
+    refreshCourses,
+  } = useCourse();
   const { user, token } = useAuth();
 
   const handleSignInClick = () => {
@@ -61,8 +65,21 @@ export const LandingPage: React.FC = () => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  // Ensure public courses are proactively fetched on mount if not yet in state
+  useEffect(() => {
+    if (publicCourses.length === 0 && !publicCoursesError) {
+      refreshCourses();
+    }
+  }, [publicCourses.length, publicCoursesError, refreshCourses]);
+
+  const isCoursesLoading = isPublicLoading || (isLoading && publicCourses.length === 0);
+
   // Published public courses sorted by admin order or latest first
-  const landingCourses = (publicCourses.length > 0 ? publicCourses : courses.filter((c) => c.status === 'published' && c.isPublishedOnLanding !== false))
+  const eligibleCourses = (publicCourses.length > 0 ? publicCourses : courses).filter(
+    (c) => c.status === 'published' && c.isPublishedOnLanding !== false
+  );
+
+  const landingCourses = eligibleCourses
     .slice()
     .sort((a, b) => {
       const orderA = a.order !== undefined ? a.order : 1;
@@ -211,10 +228,8 @@ export const LandingPage: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
-          {/* LEFT MAIN CONTENT COLUMN */}
-          <div className="lg:col-span-8 space-y-10 text-left">
-
-            {/* INTRODUCTION TO VIRTUAL AUTOPSY CARD */}
+          {/* LEFT COLUMN: INTRODUCTION TO VIRTUAL AUTOPSY */}
+          <div className="lg:col-span-5 xl:col-span-5 space-y-6 lg:sticky lg:top-28 text-left">
             <section id="about" className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/80 shadow-xs space-y-5">
               <div className="space-y-1">
                 <span className="text-[10px] font-bold uppercase tracking-widest text-[#A76900]">
@@ -228,8 +243,8 @@ export const LandingPage: React.FC = () => {
                 </p>
               </div>
 
-              {/* 5 Compact Feature Box Pills */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2">
+              {/* Feature Pills */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2">
                 <div className="bg-slate-100/80 p-3 rounded-xl border border-slate-200/60 text-center space-y-1">
                   <Laptop className="w-4 h-4 text-slate-700 mx-auto" />
                   <span className="block text-[11px] font-bold text-slate-800">Online Learning</span>
@@ -256,8 +271,10 @@ export const LandingPage: React.FC = () => {
                 </div>
               </div>
             </section>
+          </div>
 
-            {/* ONLINE TRAINING COURSES SECTION (MULTI-COURSE CATALOG) */}
+          {/* RIGHT COLUMN: ONLINE TRAINING COURSES */}
+          <div className="lg:col-span-7 xl:col-span-7 space-y-4 text-left">
             <section id="courses" className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
@@ -268,24 +285,25 @@ export const LandingPage: React.FC = () => {
                     Online Training Courses
                   </h2>
                 </div>
-                <span className="text-xs font-mono font-bold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-md shadow-2xs self-start sm:self-auto">
-                  {landingCourses.length} Available Program{landingCourses.length === 1 ? '' : 's'}
-                </span>
+                {isCoursesLoading && landingCourses.length === 0 ? (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-amber-900 bg-amber-50 border border-amber-200/90 px-3 py-1 rounded-md shadow-2xs self-start sm:self-auto animate-pulse">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600" />
+                    <span>Loading Programs...</span>
+                  </span>
+                ) : (
+                  <span className="text-xs font-mono font-bold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-md shadow-2xs self-start sm:self-auto">
+                    {landingCourses.length} Available Program{landingCourses.length === 1 ? '' : 's'}
+                  </span>
+                )}
               </div>
 
-              {/* Course Cards - One Per Each Row */}
-              <div className="flex flex-col gap-4 pt-1">
-                {landingCourses.map((c) => {
-                  const fee = c.fee !== undefined ? Number(c.fee) : 750.0;
-                  const isSelected = activeLandingCourse?.id === c.id;
-
-                  return (
+              {/* 1. Loading Skeleton State */}
+              {isCoursesLoading && landingCourses.length === 0 && (
+                <div className="space-y-4 pt-1" aria-busy="true" aria-label="Loading available courses">
+                  {[1, 2].map((n) => (
                     <div
-                      key={c.id}
-                      onClick={() => setSelectedCourseId(c.id)}
-                      className={`bg-white rounded-2xl border transition-all duration-200 overflow-hidden flex flex-col justify-between shadow-2xs hover:shadow-md cursor-pointer ${
-                        isSelected ? 'border-amber-400 ring-2 ring-amber-400/20' : 'border-slate-200/90 hover:border-amber-300'
-                      }`}
+                      key={`course-skeleton-${n}`}
+                      className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-2xs p-5 sm:p-6 space-y-4 animate-pulse"
                     >
                       <div className="p-5 sm:p-6 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -342,141 +360,158 @@ export const LandingPage: React.FC = () => {
                           </div>
                         )}
                       </div>
-
-                      <div className="p-3.5 sm:px-6 bg-slate-50/80 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                        <p className="text-[11px] text-slate-500 hidden sm:block">
-                          Click to select course preview, or view complete syllabus details.
-                        </p>
-                        <div className="flex items-center gap-2.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigate(`/courses/${c.id}`);
-                            }}
-                            className="flex-1 sm:flex-initial py-2.5 px-4 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center justify-center space-x-1.5"
-                          >
-                            <span>Course Info & Syllabus</span>
-                            <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedCourseId(c.id);
-                              navigate(`/register?courseId=${c.id}`);
-                            }}
-                            className="flex-1 sm:flex-initial py-2.5 px-5 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-extrabold text-xs rounded-lg shadow-2xs transition-all cursor-pointer flex items-center justify-center space-x-1.5"
-                          >
-                            <span>Enroll • £{fee.toFixed(2)}</span>
-                          </button>
+                      <div className="space-y-2">
+                        <div className="h-5 w-3/4 bg-slate-200 rounded" />
+                        <div className="h-4 w-full bg-slate-100 rounded" />
+                        <div className="h-4 w-4/5 bg-slate-100 rounded" />
+                      </div>
+                      <div className="flex items-center gap-3 pt-1">
+                        <div className="h-4 w-28 bg-slate-100 rounded" />
+                        <div className="h-4 w-28 bg-slate-100 rounded" />
+                      </div>
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                        <div className="h-3 w-40 bg-slate-100 rounded hidden sm:block" />
+                        <div className="flex items-center gap-2">
+                          <div className="h-9 w-36 bg-slate-100 rounded-lg" />
+                          <div className="h-9 w-28 bg-amber-100 rounded-lg" />
                         </div>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </section>
-
-          </div>
-
-          {/* RIGHT COLUMN: PROMINENT ENROLLMENT CARD */}
-          <div className="lg:col-span-4 sticky top-28 space-y-6">
-
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xl overflow-hidden text-left space-y-4 pb-5">
-
-              {/* Card Header Image */}
-              <div className="relative h-44 bg-slate-950 overflow-hidden">
-                <img
-                  src={activeLandingCourse?.thumbnailUrl || activeLandingCourse?.thumbnail || '/autop.png'}
-                  alt={activeLandingCourse?.title || 'Virtual Autopsy Online Course'}
-                  className="w-full h-full object-cover opacity-85"
-                />
-                <span className="absolute top-3 right-3 text-[10px] font-extrabold uppercase tracking-wider bg-white text-slate-900 border border-slate-200 px-2.5 py-0.5 rounded shadow-xs">
-                  STANDARDIZED CPD
-                </span>
-                <div className="absolute bottom-3 left-4 right-4 text-white">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">ACCREDITED ACADEMY</span>
-                  <h3 className="text-base font-black text-white leading-snug line-clamp-1">
-                    {activeLandingCourse?.title || activeLandingCourse?.name || 'Virtual Autopsy Online Training'}
-                  </h3>
+                  ))}
+                  <div className="py-2 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
+                    <span>Connecting to live course catalog...</span>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {/* Price Box */}
-              <div className="px-5 space-y-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">PROFESSIONAL ENROLLMENT FEE</span>
-                <div className="flex items-baseline space-x-2">
-                  <span className="text-3xl font-black text-[#0A192F]">
-                    £{(activeLandingCourse?.fee !== undefined ? Number(activeLandingCourse.fee) : 750).toFixed(2)}
-                  </span>
-                  <span className="text-xs text-slate-500 font-medium">GBP • Lifetime Professional Access</span>
-                </div>
-                <p className="text-[11px] text-slate-500 leading-tight">
-                  Includes complete curriculum, examination attempts & verified digital certificate
-                </p>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="px-5 space-y-2">
-                <button
-                  onClick={() => navigate(activeLandingCourse?.id ? `/register?courseId=${activeLandingCourse.id}` : '/register')}
-                  className="w-full py-3 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-extrabold text-xs rounded-lg shadow-xs transition-all cursor-pointer flex items-center justify-center space-x-2"
-                >
-                  <span>Enroll in Program</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-                {activeLandingCourse?.id && (
+              {/* 2. Error State with Retry Button */}
+              {!isCoursesLoading && publicCoursesError && landingCourses.length === 0 && (
+                <div className="bg-white rounded-2xl border border-red-200 p-8 text-center space-y-4 shadow-2xs my-2">
+                  <div className="w-12 h-12 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto">
+                    <AlertCircle className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-base font-bold text-slate-900">Unable to Load Course Catalog</h3>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto">
+                      {publicCoursesError || 'We could not connect to the course catalog server. The server may be warming up. Please try again.'}
+                    </p>
+                  </div>
                   <button
-                    onClick={() => navigate(`/courses/${activeLandingCourse.id}`)}
-                    className="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-lg transition-colors cursor-pointer text-center block"
+                    type="button"
+                    onClick={() => refreshCourses()}
+                    className="px-5 py-2.5 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-extrabold text-xs rounded-lg shadow-xs transition-all cursor-pointer inline-flex items-center gap-2"
                   >
-                    View Full Course Syllabus
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Retry Loading Courses</span>
                   </button>
-                )}
-              </div>
-
-              {/* Included Verified Features Checklist */}
-              <div className="px-5 pt-2 pb-1 space-y-2 border-t border-slate-100 text-xs">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">INCLUDED IN ENROLLMENT:</span>
-
-                <div className="flex items-start space-x-2 text-slate-700">
-                  <CheckCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <span>Online course with unlimited 24/7 access</span>
                 </div>
+              )}
 
-                <div className="flex items-start space-x-2 text-slate-700">
-                  <CheckCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <span>Self-paced clinical learning modules</span>
+              {/* 3. Empty State (Only when loaded and genuinely 0 courses) */}
+              {!isCoursesLoading && !publicCoursesError && landingCourses.length === 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-3 shadow-2xs my-2">
+                  <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-full flex items-center justify-center mx-auto">
+                    <BookOpen className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-base font-bold text-slate-800">No Published Programs Available</h3>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    There are currently no training programs open for public enrollment. Please check back soon or contact academy admissions.
+                  </p>
                 </div>
+              )}
 
-                <div className="flex items-start space-x-2 text-slate-700">
-                  <CheckCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <span>Structured forensic module assessments</span>
+              {/* 4. Active Course Cards (When courses are loaded) */}
+              {landingCourses.length > 0 && (
+                <div className="flex flex-col gap-4 pt-1">
+                  {landingCourses.map((c) => {
+                    const fee = (c.fee !== undefined && Number(c.fee) !== 499) ? Number(c.fee) : 750.0;
+                    const isSelected = activeLandingCourse?.id === c.id;
+
+                    return (
+                      <div
+                        key={c.id}
+                        onClick={() => setSelectedCourseId(c.id)}
+                        className={`bg-white rounded-2xl border transition-all duration-200 overflow-hidden flex flex-col justify-between shadow-2xs hover:shadow-md cursor-pointer ${
+                          isSelected ? 'border-amber-400 ring-2 ring-amber-400/20' : 'border-slate-200/90 hover:border-amber-300'
+                        }`}
+                      >
+                        <div className="p-5 sm:p-6 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center space-x-2">
+                              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded">
+                                {c.duration || '16 Weeks'}
+                              </span>
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                                CPD Accredited
+                              </span>
+                            </div>
+                            <span className="text-lg font-black text-amber-600 font-mono">
+                              £{fee.toFixed(2)} GBP
+                            </span>
+                          </div>
+
+                          <div>
+                            <h3 className="text-base sm:text-lg font-extrabold text-[#0A192F] leading-snug">
+                              {c.title || c.name}
+                            </h3>
+                            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed mt-1">
+                              {c.shortDescription || c.description}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-1">
+                            <span className="flex items-center space-x-1.5 font-medium text-slate-700">
+                              <BookOpen className="w-3.5 h-3.5 text-amber-600" />
+                              <span>{c.modules?.length || 0} Core Modules</span>
+                            </span>
+                            <span>•</span>
+                            <span className="flex items-center space-x-1.5 font-medium text-slate-700">
+                              <Award className="w-3.5 h-3.5 text-amber-600" />
+                              <span>Official Certificate</span>
+                            </span>
+                            <span>•</span>
+                            <span className="text-slate-500">
+                              Self-Paced 24/7 Access
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 sm:px-6 bg-slate-50/80 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                          <p className="text-[11px] text-slate-500 hidden sm:block">
+                            Click to select course preview, or view complete syllabus details.
+                          </p>
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/courses/${c.id}`);
+                              }}
+                              className="flex-1 sm:flex-initial py-2.5 px-4 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center justify-center space-x-1.5"
+                            >
+                              <span>Course Info & Syllabus</span>
+                              <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedCourseId(c.id);
+                                navigate(`/register?courseId=${c.id}`);
+                              }}
+                              className="flex-1 sm:flex-initial py-2.5 px-5 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-extrabold text-xs rounded-lg shadow-2xs transition-all cursor-pointer flex items-center justify-center space-x-1.5"
+                            >
+                              <span>Enroll • £{fee.toFixed(2)}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-
-                <div className="flex items-start space-x-2 text-slate-700">
-                  <CheckCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <span>Verified certificate upon successful completion</span>
-                </div>
-
-                <div className="flex items-start space-x-2 text-slate-700">
-                  <CheckCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                  <span>Case literature & DICOM demonstration sets</span>
-                </div>
-              </div>
-
-              {/* Security Note */}
-              <div className="mx-5 p-3 bg-slate-50 border border-slate-200/80 rounded-xl text-[11px] text-slate-600 text-center flex items-center justify-center space-x-1.5">
-                <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
-                <span>
-                  <strong>Instant LMS Portal Activation</strong><br />
-                  <span className="text-[10px] text-slate-500">Direct access upon secure payment verification, Encrypted via Stripe.</span>
-                </span>
-              </div>
-
-            </div>
-
+              )}
+            </section>
           </div>
 
         </div>

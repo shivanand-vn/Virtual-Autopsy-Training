@@ -14,6 +14,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { TeamNamesSlider } from '../../components/common/TeamNamesSlider';
+import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
 import { useCourse } from '../../context/CourseContext';
 import { useAuth } from '../../context/AuthContext';
 import { getAuthToken, getStoredUser } from '../../lib/api';
@@ -389,13 +390,18 @@ export const LandingPage: React.FC = () => {
                       >
                         <div className="p-5 sm:p-6 space-y-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center space-x-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded">
                                 {c.duration || '16 Weeks'}
                               </span>
                               <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
                                 CPD Accredited
                               </span>
+                              {c.introType && c.introType !== 'none' && (
+                                <span className="text-[10px] font-black uppercase tracking-wider text-sky-900 bg-sky-50 border border-sky-200 px-2.5 py-0.5 rounded">
+                                  {c.introType === 'video' ? 'Free Intro Video Included' : 'Free Intro Document Included'}
+                                </span>
+                              )}
                             </div>
                             <span className="text-lg font-black text-amber-600 font-mono">
                               £{fee.toFixed(2)} GBP
@@ -426,6 +432,16 @@ export const LandingPage: React.FC = () => {
                               Self-Paced 24/7 Access
                             </span>
                           </div>
+
+                          {/* Public Free Course Introduction (Video or Document) displayed directly per course */}
+                          {c.introType && c.introType !== 'none' && (
+                            <div
+                              className="pt-2"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <CourseIntroViewer course={c} compact />
+                            </div>
+                          )}
                         </div>
 
                         <div className="p-3.5 sm:px-6 bg-slate-50/80 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">

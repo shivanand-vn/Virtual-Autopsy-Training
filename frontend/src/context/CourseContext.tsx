@@ -5,6 +5,7 @@ import {
   type CourseModule,
   type Topic,
   type ContentType,
+  type IntroContentType,
   type AssignmentSubmission,
   type SubmissionStatus,
   INITIAL_COURSES
@@ -176,6 +177,22 @@ export const mapBackendCourseToFrontend = (bCourse: any): Course => {
     currency: bCourse.currency || 'GBP',
     isPublishedOnLanding: bCourse.isPublishedOnLanding !== undefined ? Boolean(bCourse.isPublishedOnLanding) : true,
     order: bCourse.order !== undefined ? Number(bCourse.order) : 1,
+    isEnrolled: bCourse.isEnrolled !== undefined ? Boolean(bCourse.isEnrolled) : undefined,
+    introType: (
+      bCourse.introType?.toLowerCase() === 'video'
+        ? 'video'
+        : bCourse.introType?.toLowerCase() === 'document'
+        ? 'document'
+        : 'none'
+    ) as IntroContentType,
+    introTitle: bCourse.introTitle || '',
+    introDescription: bCourse.introDescription || '',
+    introVideoUrl: bCourse.introVideoUrl || '',
+    introBunnyVideoId: bCourse.introBunnyVideoId || '',
+    introDocumentUrl: bCourse.introDocumentUrl || '',
+    introDocumentName: bCourse.introDocumentName || '',
+    introDocumentMimeType: bCourse.introDocumentMimeType || '',
+    introDocumentHtml: bCourse.introDocumentHtml || '',
     progressPercent: bCourse.progressPercent,
     enrolledAt: bCourse.enrolledAt,
     enrollmentStatus: bCourse.enrollmentStatus,
@@ -207,6 +224,7 @@ export const mapBackendCourseToFrontend = (bCourse: any): Course => {
           }
         : undefined;
 
+      const modIsLocked = Boolean(m.isLocked);
       return {
         id: m.id,
         moduleNumber: m.order || (idx + 1),
@@ -217,24 +235,32 @@ export const mapBackendCourseToFrontend = (bCourse: any): Course => {
         cmeCredits: m.cmeCredits ?? 4,
         order: m.order || (idx + 1),
         status: (m.status?.toLowerCase() === 'draft' ? 'draft' : 'published'),
-        topics: (m.resources || m.topics || []).map((r: any, rIdx: number) => ({
-          id: r.id,
-          title: r.title || '',
-          description: r.description || r.content || '',
-          contentType: ((r.type === 'VIDEO_STREAM' || r.contentType === 'video') ? 'video' : (r.type === 'DOWNLOADABLE_BRIEF' || r.contentType === 'assignment' ? 'assignment' : 'theory')) as ContentType,
-          content: r.content || r.description || '',
-          pdfUrl: r.fileUrl || r.pdfUrl || '',
-          pdfFileName: r.pdfFileName || (r.fileUrl ? r.fileUrl.split('/').pop()?.split('?')[0] : ''),
-          videoUrl: r.videoUrl || (r.bunnyVideoId?.startsWith('pmct-') ? '/autopsy.mp4' : (r.bunnyVideoId ? `https://iframe.mediadelivery.net/embed/764331/${r.bunnyVideoId}` : ((r.type === 'VIDEO_STREAM' || r.contentType === 'video') ? '/autopsy.mp4' : ''))),
-          bunnyVideoId: r.bunnyVideoId || (r.videoUrl?.match(/embed\/\d+\/([a-zA-Z0-9-]+)/)?.[1]),
-          thumbnail: r.thumbnail || ((r.type === 'VIDEO_STREAM' || r.contentType === 'video') ? '/autop.png' : ''),
-          requiredWatchPercentage: 99,
-          assignmentInstructions: r.assignmentInstructions || '',
-          submissionInstructions: r.submissionInstructions || '',
-          referenceAttachmentName: r.referenceAttachmentName || '',
-          order: r.order || (rIdx + 1),
-          status: (r.status?.toLowerCase() === 'draft' ? 'draft' : 'published'),
-        })),
+        isFreePreview: Boolean(m.isFreePreview),
+        isLocked: modIsLocked,
+        topics: (m.resources || m.topics || []).map((r: any, rIdx: number) => {
+          const topIsLocked = Boolean(r.isLocked) || (bCourse.isEnrolled === false && !m.isFreePreview);
+          return {
+            id: r.id,
+            title: r.title || '',
+            description: r.description || r.content || '',
+            contentType: ((r.type === 'VIDEO_STREAM' || r.contentType === 'video') ? 'video' : (r.type === 'DOWNLOADABLE_BRIEF' || r.contentType === 'assignment' ? 'assignment' : 'theory')) as ContentType,
+            content: topIsLocked ? '' : (r.content || r.description || ''),
+            pdfUrl: topIsLocked ? '' : (r.fileUrl || r.pdfUrl || ''),
+            pdfFileName: topIsLocked ? '' : (r.pdfFileName || (r.fileUrl ? r.fileUrl.split('/').pop()?.split('?')[0] : '')),
+            videoUrl: topIsLocked
+              ? ''
+              : (r.videoUrl || (r.bunnyVideoId?.startsWith('pmct-') ? '/autopsy.mp4' : (r.bunnyVideoId ? `https://iframe.mediadelivery.net/embed/820490/${r.bunnyVideoId}` : ((r.type === 'VIDEO_STREAM' || r.contentType === 'video') ? '/autopsy.mp4' : '')))),
+            bunnyVideoId: topIsLocked ? '' : (r.bunnyVideoId || (r.videoUrl?.match(/embed\/\d+\/([a-zA-Z0-9-]+)/)?.[1])),
+            thumbnail: r.thumbnail || ((r.type === 'VIDEO_STREAM' || r.contentType === 'video') ? '/autop.png' : ''),
+            requiredWatchPercentage: 99,
+            assignmentInstructions: r.assignmentInstructions || '',
+            submissionInstructions: r.submissionInstructions || '',
+            referenceAttachmentName: r.referenceAttachmentName || '',
+            order: r.order || (rIdx + 1),
+            status: (r.status?.toLowerCase() === 'draft' ? 'draft' : 'published'),
+            isLocked: topIsLocked,
+          };
+        }),
         assignment: resolvedAssignment,
       };
     }),
@@ -518,6 +544,15 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       currency: courseData.currency || 'GBP',
       isPublishedOnLanding: courseData.isPublishedOnLanding !== undefined ? Boolean(courseData.isPublishedOnLanding) : true,
       order: courseData.order !== undefined ? Number(courseData.order) : 1,
+      introType: (courseData.introType || 'none').toUpperCase(),
+      introTitle: courseData.introTitle || null,
+      introDescription: courseData.introDescription || null,
+      introVideoUrl: courseData.introVideoUrl || null,
+      introBunnyVideoId: courseData.introBunnyVideoId || null,
+      introDocumentUrl: courseData.introDocumentUrl || null,
+      introDocumentName: courseData.introDocumentName || null,
+      introDocumentMimeType: courseData.introDocumentMimeType || null,
+      introDocumentHtml: courseData.introDocumentHtml || null,
     };
 
     let createdCourse: Course;
@@ -541,6 +576,7 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
               durationMinutes: 120,
               cmeCredits: mod.cmeCredits ?? 4,
               status: mod.status === 'draft' ? 'DRAFT' : 'PUBLISHED',
+              isFreePreview: Boolean(mod.isFreePreview),
             });
             const bMod = modRes.data;
             const createdTopics: Topic[] = [];
@@ -554,7 +590,9 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
                     description: top.description || null,
                     type: top.contentType === 'video' ? 'VIDEO_STREAM' : 'PROTECTED_DOCUMENT',
                     videoUrl: top.videoUrl || null,
+                    bunnyVideoId: top.bunnyVideoId || null,
                     content: top.content || null,
+                    fileUrl: top.pdfUrl || null,
                     status: top.status === 'draft' ? 'DRAFT' : 'PUBLISHED',
                   });
                   const bTop = topRes.data;
@@ -666,6 +704,15 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       if (updatedData.currency !== undefined) payload.currency = updatedData.currency;
       if (updatedData.isPublishedOnLanding !== undefined) payload.isPublishedOnLanding = Boolean(updatedData.isPublishedOnLanding);
       if (updatedData.order !== undefined) payload.order = Number(updatedData.order);
+      if (updatedData.introType !== undefined) payload.introType = updatedData.introType.toUpperCase();
+      if (updatedData.introTitle !== undefined) payload.introTitle = updatedData.introTitle;
+      if (updatedData.introDescription !== undefined) payload.introDescription = updatedData.introDescription;
+      if (updatedData.introVideoUrl !== undefined) payload.introVideoUrl = updatedData.introVideoUrl;
+      if (updatedData.introBunnyVideoId !== undefined) payload.introBunnyVideoId = updatedData.introBunnyVideoId;
+      if (updatedData.introDocumentUrl !== undefined) payload.introDocumentUrl = updatedData.introDocumentUrl;
+      if (updatedData.introDocumentName !== undefined) payload.introDocumentName = updatedData.introDocumentName;
+      if (updatedData.introDocumentMimeType !== undefined) payload.introDocumentMimeType = updatedData.introDocumentMimeType;
+      if (updatedData.introDocumentHtml !== undefined) payload.introDocumentHtml = updatedData.introDocumentHtml;
 
       try {
         await api.put(`/courses/${courseId}`, payload);
@@ -770,6 +817,7 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     if (updatedData.cmeCredits !== undefined) payload.cmeCredits = updatedData.cmeCredits;
     if (updatedData.order !== undefined) payload.order = updatedData.order;
     if (updatedData.status !== undefined) payload.status = updatedData.status.toUpperCase();
+    if (updatedData.isFreePreview !== undefined) payload.isFreePreview = Boolean(updatedData.isFreePreview);
 
     try {
       await api.put(`/courses/modules/${moduleId}`, payload);

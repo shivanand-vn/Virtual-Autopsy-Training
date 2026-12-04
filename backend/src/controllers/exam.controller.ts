@@ -3,18 +3,29 @@ import { prisma } from '../config/prisma.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { ExamStatus, Role, QuestionType, CertificateStatus } from '@prisma/client';
 import crypto from 'crypto';
+import { getEnrolledCourseIds } from './course.controller.js';
 
 export async function getAllExams(req: Request, res: Response): Promise<void> {
   try {
-    const userRole = (req as any).user?.role;
+    const user = (req as any).user;
+    const userRole = user?.role;
     const isAdmin = userRole === Role.ADMIN;
     const courseId = req.query.courseId as string | undefined;
 
     const whereClause: any = {};
     if (!isAdmin) {
       whereClause.status = ExamStatus.PUBLISHED;
-    }
-    if (courseId) {
+      const enrolledIds = user?.userId ? await getEnrolledCourseIds(user.userId) : new Set<string>();
+      if (courseId) {
+        if (!enrolledIds.has(courseId)) {
+          sendSuccess(res, [], 'Final exams retrieved successfully');
+          return;
+        }
+        whereClause.courseId = courseId;
+      } else {
+        whereClause.courseId = { in: Array.from(enrolledIds) };
+      }
+    } else if (courseId) {
       whereClause.courseId = courseId;
     }
 
@@ -119,6 +130,15 @@ export async function getExamById(req: Request, res: Response): Promise<void> {
     if (!isAdmin && exam.status !== ExamStatus.PUBLISHED) {
       sendError(res, 'Exam is not currently published', 403);
       return;
+    }
+
+    if (!isAdmin) {
+      const userId = (req as any).user?.userId;
+      const enrolledIds = userId ? await getEnrolledCourseIds(userId) : new Set<string>();
+      if (!enrolledIds.has(exam.courseId)) {
+        sendError(res, 'Enrollment and payment required to access this final examination.', 403);
+        return;
+      }
     }
 
     const allQuestions = exam.examQuestions.map((eq) => {

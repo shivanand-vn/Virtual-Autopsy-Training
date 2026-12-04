@@ -1,5 +1,7 @@
 export type ContentType = 'description' | 'theory' | 'video' | 'assignment';
 
+export type IntroContentType = 'none' | 'video' | 'document';
+
 export type SubmissionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export interface AssignmentSubmission {
@@ -43,6 +45,7 @@ export interface Topic {
   pdfFileName?: string;
   order: number;
   status: 'draft' | 'published';
+  isLocked?: boolean;
 }
 
 export interface ModuleAssignment {
@@ -88,6 +91,8 @@ export interface CourseModule {
   cmeCredits: number;
   order: number;
   status: 'draft' | 'published';
+  isFreePreview?: boolean;
+  isLocked?: boolean;
   topics: Topic[];
   assignment?: ModuleAssignment;
   test?: ModuleTest;
@@ -107,6 +112,16 @@ export interface Course {
   currency?: string;
   isPublishedOnLanding?: boolean;
   order?: number;
+  isEnrolled?: boolean;
+  introType?: IntroContentType;
+  introTitle?: string;
+  introDescription?: string;
+  introVideoUrl?: string;
+  introBunnyVideoId?: string;
+  introDocumentUrl?: string;
+  introDocumentName?: string;
+  introDocumentMimeType?: string;
+  introDocumentHtml?: string;
   progressPercent?: number;
   enrolledAt?: string;
   enrollmentStatus?: string;

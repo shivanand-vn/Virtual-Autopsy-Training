@@ -41,6 +41,12 @@ enum EnrollmentStatus {
   SUSPENDED
 }
 
+enum IntroContentType {
+  NONE
+  VIDEO
+  DOCUMENT
+}
+
 enum ResourceType {
   VIDEO_STREAM         // Bunny.net Stream HLS playback
   PROTECTED_DOCUMENT   // In-app Canvas PDF (View-only)
@@ -138,19 +144,28 @@ model Application {
 // ------------------------------------------
 
 model Course {
-  id                   String         @id @default(uuid())
-  title                String
-  shortDescription     String?
-  description          String
-  duration             String?        @default("16 Weeks")
-  thumbnailUrl         String?
-  status               CourseStatus   @default(PUBLISHED)
-  fee                  Float          @default(750.00)
-  currency             String         @default("GBP")
-  isPublishedOnLanding Boolean        @default(true)
-  order                Int            @default(1)
-  createdAt            DateTime       @default(now())
-  updatedAt            DateTime       @updatedAt
+  id                    String           @id @default(uuid())
+  title                 String
+  shortDescription      String?
+  description           String
+  duration              String?          @default("16 Weeks")
+  thumbnailUrl          String?
+  status                CourseStatus     @default(PUBLISHED)
+  fee                   Float            @default(750.00)
+  currency              String           @default("GBP")
+  isPublishedOnLanding  Boolean          @default(true)
+  order                 Int              @default(1)
+  introType             IntroContentType @default(NONE)
+  introTitle            String?
+  introDescription      String?
+  introVideoUrl         String?
+  introBunnyVideoId     String?
+  introDocumentUrl      String?
+  introDocumentName     String?
+  introDocumentMimeType String?
+  introDocumentHtml     String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
 
   // Relationships
   modules      Module[]

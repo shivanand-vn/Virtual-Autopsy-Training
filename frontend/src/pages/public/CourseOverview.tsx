@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Header } from '../../components/common/Header';
 import { PartnerFooter } from '../../components/showcase/PartnerFooter';
-import { useCourse } from '../../context/CourseContext';
+import { useCourse, mapBackendCourseToFrontend } from '../../context/CourseContext';
 import { useAuth } from '../../context/AuthContext';
 import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
+import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
 import { api } from '../../lib/api';
 import {
   BookOpen,
@@ -19,7 +20,8 @@ import {
   ShieldCheck,
   ArrowLeft,
   Loader2,
-  CheckSquare
+  CheckSquare,
+  Lock
 } from 'lucide-react';
 import type { Course } from '../../types/course';
 
@@ -64,7 +66,7 @@ export const CourseOverviewPage: React.FC = () => {
         setLoading(true);
         const res = await api.get(`/courses/public/${courseId}`);
         if (isMounted && res?.data) {
-          const fetchedCourse = res.data;
+          const fetchedCourse = mapBackendCourseToFrontend(res.data);
           setCourse(fetchedCourse);
           if (fetchedCourse.modules && fetchedCourse.modules.length > 0) {
             setOpenModuleId(fetchedCourse.modules[0].id);
@@ -221,6 +223,34 @@ export const CourseOverviewPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Free Course Introduction Media (Video or Document - Open to Everyone) */}
+              {course.introType && course.introType !== 'none' && (
+                <div className="bg-white rounded-3xl p-6 sm:p-8 border border-emerald-200/80 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700">
+                        FREE COURSE INTRODUCTION
+                      </span>
+                      <h2 className="text-lg font-black text-[#0A192F] mt-0.5">
+                        {course.introTitle || 'Course Introduction Preview'}
+                      </h2>
+                    </div>
+                    <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                      Open to Watch / Read Without Payment
+                    </span>
+                  </div>
+                  <CourseIntroViewer
+                    course={course}
+                    onEnrollClick={!isEnrolled ? handleEnrollClick : undefined}
+                    enrollLabel={
+                      user
+                        ? `Unlock Full Curriculum • £${courseFee.toFixed(2)}`
+                        : `Enroll to Unlock Full Course • £${courseFee.toFixed(2)}`
+                    }
+                  />
+                </div>
+              )}
+
               {/* Comprehensive Description & Objectives */}
               <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs space-y-4">
                 <h2 className="text-lg font-black text-[#0A192F] pb-2 border-b border-slate-100">
@@ -262,7 +292,19 @@ export const CourseOverviewPage: React.FC = () => {
                               MOD {String(idx + 1).padStart(2, '0')}
                             </span>
                             <div>
-                              <h3 className="text-sm font-extrabold text-[#0A192F]">{mod.title}</h3>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-sm font-extrabold text-[#0A192F]">{mod.title}</h3>
+                                {mod.isFreePreview ? (
+                                  <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
+                                    Free Public Intro
+                                  </span>
+                                ) : !isEnrolled ? (
+                                  <span className="inline-flex items-center space-x-1 text-[10px] font-bold bg-slate-200/80 text-slate-600 px-2 py-0.5 rounded-full">
+                                    <Lock className="w-2.5 h-2.5" />
+                                    <span>Paid Content</span>
+                                  </span>
+                                ) : null}
+                              </div>
                               {mod.subtitle && (
                                 <p className="text-xs text-slate-500 mt-0.5">{mod.subtitle}</p>
                               )}

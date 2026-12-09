@@ -34,6 +34,7 @@ export interface Topic {
   contentType: ContentType;
   content?: string; // For text / theory topics
   videoUrl?: string; // For video topics
+  streamUrl?: string; // Direct Bunny HLS playlist URL for native player playback
   bunnyVideoId?: string; // Bunny Stream video GUID
   requiredWatchPercentage?: number; // Fixed 99% required for video topics
   assignmentInstructions?: string; // For assignment topics
@@ -113,10 +114,12 @@ export interface Course {
   isPublishedOnLanding?: boolean;
   order?: number;
   isEnrolled?: boolean;
+  introSource?: 'none' | 'explicit' | 'module_preview';
   introType?: IntroContentType;
   introTitle?: string;
   introDescription?: string;
   introVideoUrl?: string;
+  introStreamUrl?: string;
   introBunnyVideoId?: string;
   introDocumentUrl?: string;
   introDocumentName?: string;

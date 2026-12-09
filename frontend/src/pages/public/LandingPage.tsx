@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Globe,
@@ -18,13 +18,12 @@ import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
 import { useCourse } from '../../context/CourseContext';
 import { useAuth } from '../../context/AuthContext';
 import { getAuthToken, getStoredUser } from '../../lib/api';
+import { getCourseStructureSummary } from '../../lib/courseHierarchy';
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
   const {
-    courses,
     publicCourses,
-    isLoading,
     isPublicLoading,
     publicCoursesError,
     refreshCourses,
@@ -65,17 +64,19 @@ export const LandingPage: React.FC = () => {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
-  // Ensure public courses are proactively fetched on mount if not yet in state
+  // Ensure public courses are proactively fetched once on mount if not yet loaded
+  const hasRequestedInitialFetch = useRef(false);
   useEffect(() => {
-    if (publicCourses.length === 0 && !publicCoursesError) {
+    if (!hasRequestedInitialFetch.current && publicCourses.length === 0 && !isPublicLoading && !publicCoursesError) {
+      hasRequestedInitialFetch.current = true;
       refreshCourses();
     }
-  }, [publicCourses.length, publicCoursesError, refreshCourses]);
+  }, [publicCourses.length, isPublicLoading, publicCoursesError, refreshCourses]);
 
-  const isCoursesLoading = isPublicLoading || (isLoading && publicCourses.length === 0);
+  const isCoursesLoading = isPublicLoading;
 
   // Published public courses sorted by admin order or latest first
-  const eligibleCourses = (publicCourses.length > 0 ? publicCourses : courses).filter(
+  const eligibleCourses = publicCourses.filter(
     (c) => c.status === 'published' && c.isPublishedOnLanding !== false
   );
 
@@ -92,7 +93,7 @@ export const LandingPage: React.FC = () => {
   const activeLandingCourse =
     landingCourses.find((c) => c.id === selectedCourseId) ||
     landingCourses[0] ||
-    (courses && courses.length > 0 ? courses[courses.length - 1] : null);
+    null;
 
   // Smooth scroll handler
   const scrollToSection = (id: string) => {
@@ -420,7 +421,7 @@ export const LandingPage: React.FC = () => {
                           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-1">
                             <span className="flex items-center space-x-1.5 font-medium text-slate-700">
                               <BookOpen className="w-3.5 h-3.5 text-amber-600" />
-                              <span>{c.modules?.length || 0} Core Modules</span>
+                              <span>{getCourseStructureSummary(c, c.modules)}</span>
                             </span>
                             <span>•</span>
                             <span className="flex items-center space-x-1.5 font-medium text-slate-700">

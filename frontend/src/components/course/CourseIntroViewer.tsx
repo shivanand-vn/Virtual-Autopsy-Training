@@ -10,7 +10,13 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
-import { isEmbedVideoUrl, normalizeVideoUrl } from '../../lib/videoUtils';
+import {
+  extractBunnyVideoId,
+  isBunnyTokenMissingOrExpired,
+  normalizeBunnyStreamUrl,
+  normalizeVideoUrl,
+} from '../../lib/videoUtils';
+import { BunnyVideoPlayer } from './BunnyVideoPlayer';
 import type { IntroContentType } from '../../types/course';
 
 export interface IntroCoursePayload {
@@ -23,6 +29,7 @@ export interface IntroCoursePayload {
   introTitle?: string;
   introDescription?: string;
   introVideoUrl?: string;
+  introStreamUrl?: string;
   introBunnyVideoId?: string;
   introDocumentUrl?: string;
   introDocumentName?: string;
@@ -44,6 +51,7 @@ export const CourseIntroViewer: React.FC<CourseIntroViewerProps> = ({
   enrollLabel,
 }) => {
   const [resolvedVideoUrl, setResolvedVideoUrl] = useState<string>('');
+  const [resolvedStreamUrl, setResolvedStreamUrl] = useState<string>('');
   const [docViewMode, setDocViewMode] = useState<'html' | 'office'>('html');
   const [isDocModalOpen, setIsDocModalOpen] = useState(false);
 
@@ -57,34 +65,51 @@ export const CourseIntroViewer: React.FC<CourseIntroViewerProps> = ({
   useEffect(() => {
     if (normalizedIntroType !== 'video') {
       setResolvedVideoUrl('');
+      setResolvedStreamUrl('');
       return;
     }
 
+    let cancelled = false;
     let raw = course.introVideoUrl || '';
     const norm = normalizeVideoUrl(raw);
     if (norm.url) raw = norm.url;
 
-    const bunnyId =
-      course.introBunnyVideoId ||
-      norm.bunnyVideoId ||
-      raw.match(/embed\/\d+\/([a-zA-Z0-9-]+)/)?.[1];
+    const bunnyId = extractBunnyVideoId(raw, course.introBunnyVideoId || norm.bunnyVideoId);
+    const existingStreamUrl = normalizeBunnyStreamUrl(course.introStreamUrl);
 
-    if (bunnyId && course.id && (!raw || (raw.includes('iframe.mediadelivery.net') && !raw.includes('token=')))) {
+    if (bunnyId && (!existingStreamUrl || isBunnyTokenMissingOrExpired(existingStreamUrl))) {
+      setResolvedStreamUrl('');
+      setResolvedVideoUrl(raw);
+
+      const endpoint = course.id
+        ? `/courses/public/${course.id}/intro-stream`
+        : `/courses/stream-token/${bunnyId}`;
+
       api
-        .get<{ embedUrl?: string }>(`/courses/public/${course.id}/intro-stream`)
+        .get<{ embedUrl?: string; streamUrl?: string }>(endpoint)
         .then((res) => {
+          if (cancelled) return;
+          if (res?.data?.streamUrl) {
+            setResolvedStreamUrl(normalizeBunnyStreamUrl(res.data.streamUrl));
+          }
           if (res?.data?.embedUrl) {
             setResolvedVideoUrl(res.data.embedUrl);
           } else {
             setResolvedVideoUrl(raw);
           }
         })
-        .catch(() => setResolvedVideoUrl(raw));
-      return;
+        .catch(() => {
+          if (!cancelled) setResolvedVideoUrl(raw);
+        });
+
+      return () => {
+        cancelled = true;
+      };
     }
 
+    setResolvedStreamUrl(existingStreamUrl);
     setResolvedVideoUrl(raw);
-  }, [normalizedIntroType, course.id, course.introVideoUrl, course.introBunnyVideoId]);
+  }, [normalizedIntroType, course.id, course.introVideoUrl, course.introStreamUrl, course.introBunnyVideoId]);
 
   if (normalizedIntroType === 'none') {
     return null;
@@ -109,6 +134,8 @@ export const CourseIntroViewer: React.FC<CourseIntroViewerProps> = ({
 
   // Render Video Player
   if (normalizedIntroType === 'video') {
+    const activeBunnyId = extractBunnyVideoId(resolvedVideoUrl, course.introBunnyVideoId);
+
     return (
       <div className="rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-lg text-white">
         <div className="px-4 py-2.5 bg-slate-900/95 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
@@ -118,34 +145,17 @@ export const CourseIntroViewer: React.FC<CourseIntroViewerProps> = ({
               {course.introTitle || 'Free Course Introduction Video'}
             </span>
           </div>
-          <span className="inline-flex items-center space-x-1 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 shrink-0">
-            <Sparkles className="w-2.5 h-2.5 text-emerald-300" />
-            <span>Open to Everyone • Free Preview</span>
-          </span>
         </div>
 
         <div className="relative aspect-video bg-black w-full">
-          {resolvedVideoUrl ? (
-            isEmbedVideoUrl(resolvedVideoUrl) ? (
-              <iframe
-                src={`${resolvedVideoUrl}${resolvedVideoUrl.includes('?') ? '&' : '?'}autoplay=false`}
-                loading="lazy"
-                className="w-full h-full border-0"
-                allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
-                allowFullScreen
-                title={course.introTitle || `${course.title || 'Course'} Introduction`}
-              />
-            ) : (
-              <video
-                src={resolvedVideoUrl}
-                controls
-                poster={course.thumbnailUrl || course.thumbnail || '/autop.png'}
-                preload="metadata"
-                className="w-full h-full object-contain bg-black"
-              >
-                Your browser does not support HTML5 video playback.
-              </video>
-            )
+          {resolvedStreamUrl || resolvedVideoUrl ? (
+            <BunnyVideoPlayer
+              streamUrl={resolvedStreamUrl}
+              embedUrl={resolvedVideoUrl}
+              bunnyVideoId={activeBunnyId || undefined}
+              poster={course.thumbnailUrl || course.thumbnail || undefined}
+              title={course.introTitle || `${course.title || 'Course'} Introduction`}
+            />
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 text-xs space-y-2 p-6">
               <PlayCircle className="w-10 h-10 text-amber-400/70" />

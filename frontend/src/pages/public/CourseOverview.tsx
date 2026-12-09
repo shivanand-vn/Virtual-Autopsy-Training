@@ -6,6 +6,7 @@ import { useCourse, mapBackendCourseToFrontend } from '../../context/CourseConte
 import { useAuth } from '../../context/AuthContext';
 import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
 import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
+import { getModuleDisplayMeta, getCourseStructureSummary, hasStandaloneIntro } from '../../lib/courseHierarchy';
 import { api } from '../../lib/api';
 import {
   BookOpen,
@@ -269,14 +270,38 @@ export const CourseOverviewPage: React.FC = () => {
                     <p className="text-xs text-slate-500">Explore modules and clinical topic lessons included in this training program.</p>
                   </div>
                   <span className="text-xs font-mono font-bold text-amber-900 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
-                    {modules.length} Modules
+                    {getCourseStructureSummary(course, modules)}
                   </span>
                 </div>
 
                 <div className="space-y-3">
+                  {hasStandaloneIntro(course, modules) && (
+                    <div className="bg-emerald-50/70 rounded-2xl border border-emerald-200 p-4 flex items-center justify-between gap-4">
+                      <div className="flex items-center space-x-3">
+                        <span className="text-[11px] font-mono font-black bg-emerald-700 text-white px-2.5 py-0.5 rounded shrink-0">
+                          INTRO
+                        </span>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-extrabold text-[#0A192F]">
+                              Introductory Content: {course.introTitle || 'Course Introduction'}
+                            </h3>
+                            <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
+                              Free Public Intro
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 mt-0.5">
+                            Preview available free above before starting Module 01.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {modules.map((mod, idx) => {
                     const isOpen = openModuleId === mod.id;
                     const modTopics = mod.topics || (mod as any).resources || [];
+                    const meta = getModuleDisplayMeta(modules, idx);
 
                     return (
                       <div
@@ -288,12 +313,18 @@ export const CourseOverviewPage: React.FC = () => {
                           className="w-full p-4 flex items-start justify-between gap-4 text-left hover:bg-slate-100/70 transition-colors cursor-pointer"
                         >
                           <div className="flex items-start space-x-3">
-                            <span className="text-[11px] font-mono font-bold bg-amber-100 text-amber-950 border border-amber-300 px-2 py-0.5 rounded shrink-0 mt-0.5">
-                              MOD {String(idx + 1).padStart(2, '0')}
+                            <span
+                              className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded shrink-0 mt-0.5 border ${
+                                meta.isIntroModule
+                                  ? 'bg-emerald-700 text-white border-emerald-700'
+                                  : 'bg-amber-100 text-amber-950 border-amber-300'
+                              }`}
+                            >
+                              {meta.isIntroModule ? 'INTRO' : `MOD ${meta.badgeText}`}
                             </span>
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="text-sm font-extrabold text-[#0A192F]">{mod.title}</h3>
+                                <h3 className="text-sm font-extrabold text-[#0A192F]">{meta.heading}</h3>
                                 {mod.isFreePreview ? (
                                   <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
                                     Free Public Intro

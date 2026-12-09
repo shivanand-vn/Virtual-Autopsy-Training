@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { useCourse } from '../../context/CourseContext';
+import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
+import { getModuleDisplayMeta, getCourseStructureSummary, hasStandaloneIntro } from '../../lib/courseHierarchy';
 import {
   ArrowLeft,
   Edit,
@@ -19,7 +21,8 @@ import {
   FileCheck,
   Award,
   Loader2,
-  AlertTriangle
+  AlertTriangle,
+  Globe
 } from 'lucide-react';
 
 export const AdminCourseDetail: React.FC = () => {
@@ -28,7 +31,12 @@ export const AdminCourseDetail: React.FC = () => {
   const { getCourse, updateCourse, deleteModule, deleteTopic } = useCourse();
 
   const course = courseId ? getCourse(courseId) : undefined;
-  const [expandedModuleId, setExpandedModuleId] = useState<string | null>('mod-1');
+  const hasFreePreviewMod = Boolean(course?.modules?.some((m) => Boolean(m.isFreePreview)));
+  const standaloneIntro = hasStandaloneIntro(course, course?.modules || []);
+  const showLeadingIntroBlock = Boolean(course && !hasFreePreviewMod);
+  const [expandedModuleId, setExpandedModuleId] = useState<string | null>(() =>
+    hasFreePreviewMod ? (course?.modules?.[0]?.id || null) : 'intro'
+  );
 
   // Publication status dropdown and apply button state
   const [selectedStatus, setSelectedStatus] = useState<'draft' | 'published'>(course?.status || 'draft');
@@ -82,7 +90,13 @@ export const AdminCourseDetail: React.FC = () => {
     setNotification(null);
 
     try {
-      await updateCourse(course.id, { status: selectedStatus });
+      const payload: { status: 'draft' | 'published'; isPublishedOnLanding?: boolean } = {
+        status: selectedStatus,
+      };
+      if (selectedStatus === 'published' && course.status !== 'published') {
+        payload.isPublishedOnLanding = true;
+      }
+      await updateCourse(course.id, payload);
       setNotification({
         type: 'success',
         message: `Course status successfully updated to ${selectedStatus === 'published' ? 'Published' : 'Unpublished (Draft)'}.`,
@@ -93,7 +107,31 @@ export const AdminCourseDetail: React.FC = () => {
       setSelectedStatus(course.status);
       setNotification({
         type: 'error',
-        message: err?.response?.data?.message || err?.message || 'Failed to update course status. Please try again.',
+        message: err?.response?.data?.message || err?.data?.message || err?.message || 'Failed to update course status. Please try again.',
+      });
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleToggleLandingVisibility = async () => {
+    if (isApplying) return;
+    const nextVal = !(course.isPublishedOnLanding !== false);
+    setIsApplying(true);
+    setNotification(null);
+    try {
+      await updateCourse(course.id, { isPublishedOnLanding: nextVal });
+      setNotification({
+        type: 'success',
+        message: nextVal
+          ? 'Course is now live and visible on the public Landing Page.'
+          : 'Course hidden from the public Landing Page.',
+      });
+    } catch (err: any) {
+      console.error('Failed to toggle landing visibility:', err);
+      setNotification({
+        type: 'error',
+        message: err?.data?.message || err?.message || 'Failed to update landing page visibility.',
       });
     } finally {
       setIsApplying(false);
@@ -153,6 +191,22 @@ export const AdminCourseDetail: React.FC = () => {
               <span>{isApplying ? 'Applying...' : 'Apply'}</span>
             </button>
 
+            {/* Landing Visibility Toggle */}
+            <button
+              type="button"
+              onClick={handleToggleLandingVisibility}
+              disabled={isApplying}
+              className={`h-10 px-3.5 inline-flex items-center space-x-1.5 text-xs font-bold rounded-xl border transition-all cursor-pointer ${
+                course.isPublishedOnLanding !== false
+                  ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                  : 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
+              }`}
+              title="Toggle whether this course is visible on the public Landing Page"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>{course.isPublishedOnLanding !== false ? 'Live on Landing' : 'Hidden on Landing'}</span>
+            </button>
+
             {/* Edit Course & Curriculum Button */}
             <button
               onClick={() => navigate(`/admin/courses/${course.id}/edit`)}
@@ -204,7 +258,7 @@ export const AdminCourseDetail: React.FC = () => {
 
             <div className="flex items-center space-x-3 text-xs font-bold text-slate-700">
               <span className="bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
-                {course.modules.length} Modules Total
+                {getCourseStructureSummary(course, course.modules)}
               </span>
               <span className="bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
                 {totalTopics} Topics Total
@@ -241,33 +295,125 @@ export const AdminCourseDetail: React.FC = () => {
           </div>
 
           <div className="space-y-4">
+            {showLeadingIntroBlock && (
+              <div className={`border rounded-2xl overflow-hidden bg-white shadow-2xs ${
+                standaloneIntro ? 'border-emerald-200' : 'border-amber-200'
+              }`}>
+                <div
+                  onClick={() => setExpandedModuleId(expandedModuleId === 'intro' ? null : 'intro')}
+                  className={`p-4 cursor-pointer flex items-center justify-between select-none transition-colors ${
+                    standaloneIntro ? 'bg-emerald-50/70 hover:bg-emerald-50' : 'bg-amber-50/60 hover:bg-amber-50'
+                  }`}
+                >
+                  <div className="flex items-center space-x-3.5">
+                    <div className={`px-2.5 h-9 rounded-xl font-black text-[11px] tracking-wider flex items-center justify-center shrink-0 ${
+                      standaloneIntro ? 'bg-emerald-700 text-white' : 'bg-amber-500 text-slate-950'
+                    }`}>
+                      INTRO
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-extrabold text-sm text-[#0A192F]">
+                          Introductory Content{standaloneIntro && course.introTitle ? `: ${course.introTitle}` : ''}
+                        </h4>
+                        <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                          standaloneIntro
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            : 'bg-amber-100 text-amber-900 border-amber-300'
+                        }`}>
+                          {standaloneIntro ? 'Free Public Intro • Open to Everyone' : 'Public Intro • Upload Required'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        {standaloneIntro
+                          ? `${course.introType === 'video' ? 'Public Introduction Video' : 'Public Introduction Document'} • Starts before Module 01`
+                          : 'Free introductory video or document (.doc, .docx, .pdf) displayed before Module 01'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center space-x-3">
+                    {expandedModuleId === 'intro' ? (
+                      <ChevronUp className={`w-5 h-5 ${standaloneIntro ? 'text-emerald-700' : 'text-amber-700'}`} />
+                    ) : (
+                      <ChevronDown className="w-5 h-5 text-slate-400" />
+                    )}
+                  </div>
+                </div>
+                {expandedModuleId === 'intro' && (
+                  <div className={`p-5 border-t bg-white ${standaloneIntro ? 'border-emerald-100' : 'border-amber-100'}`}>
+                    {standaloneIntro ? (
+                      <CourseIntroViewer course={course} compact />
+                    ) : (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-amber-50/70 border border-amber-200">
+                        <div className="space-y-1">
+                          <p className="text-xs font-extrabold text-[#0A192F]">
+                            No Introductory Video or Document uploaded yet
+                          </p>
+                          <p className="text-[11px] text-slate-600">
+                            Upload an Introduction Video or Document (.doc, .docx, .pdf) so prospective visitors and enrolled students start with Introductory Content before Module 01.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/admin/courses/${course.id}/edit#course-intro`)}
+                          className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl shadow-xs transition-all cursor-pointer shrink-0 inline-flex items-center space-x-1.5"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Upload Intro Media</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {course.modules.length === 0 ? (
               <p className="text-xs text-slate-400 italic py-4 text-center">
                 No modules created yet. Click "Edit Course & Curriculum" to add modules and topics.
               </p>
             ) : (
-              course.modules.map((mod) => {
+              course.modules.map((mod, modIdx) => {
                 const isExpanded = expandedModuleId === mod.id;
-                const paddedNum = mod.moduleNumber < 10 ? `0${mod.moduleNumber}` : `${mod.moduleNumber}`;
+                const meta = getModuleDisplayMeta(course.modules, modIdx);
 
                 return (
                   <div
                     key={mod.id}
-                    className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-2xs"
+                    className={`border rounded-2xl overflow-hidden bg-white shadow-2xs ${
+                      meta.isIntroModule ? 'border-emerald-200' : 'border-slate-200'
+                    }`}
                   >
                     {/* Module Header Bar */}
                     <div
                       onClick={() => setExpandedModuleId(isExpanded ? null : mod.id)}
-                      className="p-4 bg-slate-50/80 hover:bg-slate-100/80 cursor-pointer flex items-center justify-between select-none transition-colors"
+                      className={`p-4 cursor-pointer flex items-center justify-between select-none transition-colors ${
+                        meta.isIntroModule
+                          ? 'bg-emerald-50/70 hover:bg-emerald-50'
+                          : 'bg-slate-50/80 hover:bg-slate-100/80'
+                      }`}
                     >
                       <div className="flex items-center space-x-3.5">
-                        <div className="w-9 h-9 rounded-xl bg-[#0A192F] text-amber-400 font-black text-sm flex items-center justify-center shrink-0">
-                          {paddedNum}
+                        <div
+                          className={`h-9 rounded-xl font-black flex items-center justify-center shrink-0 ${
+                            meta.isIntroModule
+                              ? 'px-2.5 bg-emerald-700 text-white text-[11px] tracking-wider'
+                              : 'w-9 bg-[#0A192F] text-amber-400 text-sm'
+                          }`}
+                        >
+                          {meta.badgeText}
                         </div>
                         <div>
-                          <h4 className="font-extrabold text-sm text-[#0A192F]">
-                            Module {mod.moduleNumber}: {mod.title}
-                          </h4>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="font-extrabold text-sm text-[#0A192F]">
+                              {meta.heading}
+                            </h4>
+                            {meta.isIntroModule && (
+                              <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
+                                Free Public Intro • Open to Everyone
+                              </span>
+                            )}
+                          </div>
                           <div className="flex items-center space-x-2 text-xs text-slate-500 mt-0.5">
                             <span>{mod.topics.length} Topics</span>
                             <span>•</span>
@@ -290,6 +436,17 @@ export const AdminCourseDetail: React.FC = () => {
                     {/* 3-Tier Module Architecture Drawer */}
                     {isExpanded && (
                       <div className="p-5 border-t border-slate-100 space-y-5 bg-white">
+                        {meta.isIntroModule && (
+                          <div className="space-y-2">
+                            {course.introType && course.introType !== 'none' ? (
+                              <CourseIntroViewer course={course} compact />
+                            ) : (
+                              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold flex items-center justify-between gap-2">
+                                <span>No video or document uploaded yet for this Introductory Content. Click Edit Course & Curriculum to upload one inside Topic 1.</span>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <p className="text-xs text-slate-600 mb-2">{mod.description}</p>
 
                         {/* Tier 1: Learning Topics */}

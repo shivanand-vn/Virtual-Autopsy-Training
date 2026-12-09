@@ -3,6 +3,17 @@ import https from 'https';
 import { env } from '../config/env.js';
 
 /**
+ * Resolve normalized Bunny Stream CDN pull-zone hostname (handles bare prefixes like "vz-xxxxxxxx-xxx").
+ */
+export function resolveBunnyPullZoneHost(): string {
+  const raw = (env.BUNNY_STREAM_PULL_ZONE || 'vz-6c065033-dcc.b-cdn.net')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+  return raw.includes('.') ? raw : `${raw}.b-cdn.net`;
+}
+
+/**
  * Generate a secure, time-expiring Bunny.net Stream token for HLS video playback & iframe embed.
  * According to Bunny.net SHA256 Token Authentication specification:
  * SHA256(securityKey + videoId + expires)
@@ -12,7 +23,7 @@ export function generateBunnyStreamToken(
   expiresInSeconds = 7200 // 2 hours
 ): { streamUrl: string; embedUrl: string; expiresAt: number; token: string } {
   const securityKey = env.BUNNY_STREAM_TOKEN_KEY || 'dev_dummy_key';
-  const pullZone = env.BUNNY_STREAM_PULL_ZONE || 'vz-6c065033-dcc.b-cdn.net';
+  const pullZone = resolveBunnyPullZoneHost();
   const libraryId = env.BUNNY_STREAM_LIBRARY_ID || '764331';
 
   const expires = Math.floor(Date.now() / 1000) + expiresInSeconds;

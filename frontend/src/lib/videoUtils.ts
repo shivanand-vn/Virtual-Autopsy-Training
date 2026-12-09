@@ -159,6 +159,82 @@ export function normalizeVideoUrl(rawUrl: string): NormalizedVideo {
   };
 }
 
+export function isBunnyEmbedUrl(url: string | null | undefined): boolean {
+  return Boolean(url && url.includes('iframe.mediadelivery.net'));
+}
+
+export function normalizeBunnyStreamUrl(url: string | null | undefined): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  const barePullZoneMatch = trimmed.match(/^(https?:\/\/)(vz-[a-zA-Z0-9-]+)(\/.*)$/i);
+  if (barePullZoneMatch) {
+    return `${barePullZoneMatch[1]}${barePullZoneMatch[2]}.b-cdn.net${barePullZoneMatch[3]}`;
+  }
+  return trimmed;
+}
+
+export function extractBunnyVideoId(
+  url: string | null | undefined,
+  explicitId?: string | null
+): string | null {
+  const fromUrl =
+    url?.match(/embed\/\d+\/([a-zA-Z0-9-]+)/i)?.[1] ||
+    url?.match(/b-cdn\.net\/([a-zA-Z0-9-]+)\//i)?.[1] ||
+    null;
+  const resolved = explicitId || fromUrl;
+  if (!resolved || resolved.startsWith('pmct-') || resolved === 'abdaf5ab-4983-4101-927d-35d02d2f44d4') {
+    return null;
+  }
+  return resolved;
+}
+
+export function deriveBunnyPosterUrl(
+  streamUrl: string | null | undefined,
+  bunnyVideoId?: string | null
+): string | undefined {
+  const norm = normalizeBunnyStreamUrl(streamUrl);
+  const id = extractBunnyVideoId(norm, bunnyVideoId);
+  const hostMatch = norm.match(/^(https?:\/\/[^/]+)/i);
+  if (!hostMatch || !id) return undefined;
+  return `${hostMatch[1]}/${id}/thumbnail.jpg`;
+}
+
+export function buildBunnyMp4FallbackUrls(
+  streamUrl: string | null | undefined,
+  bunnyVideoId?: string | null
+): string[] {
+  const norm = normalizeBunnyStreamUrl(streamUrl);
+  const id = extractBunnyVideoId(norm, bunnyVideoId);
+  if (!norm || !id) return [];
+  try {
+    const parsed = new URL(norm);
+    const search = parsed.search || '';
+    return ['play_720p.mp4', 'play_480p.mp4', 'play_360p.mp4'].map(
+      (file) => `${parsed.origin}/${id}/${file}${search}`
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function isBunnyTokenMissingOrExpired(url: string | null | undefined): boolean {
+  if (!url) return true;
+  if (!isBunnyEmbedUrl(url)) return false;
+  if (!url.includes('token=')) return true;
+  const expiresMatch = url.match(/[?&]expires=(\d+)/);
+  if (!expiresMatch) return true;
+  return Number(expiresMatch[1]) <= Math.floor(Date.now() / 1000) + 60;
+}
+
+export function buildEmbedIframeSrc(url: string, autoplay = false): string {
+  if (!url) return '';
+  const desired = autoplay ? 'true' : 'false';
+  if (/([?&])autoplay=[^&]*/i.test(url)) {
+    return url.replace(/([?&])autoplay=[^&]*/i, `$1autoplay=${desired}`);
+  }
+  return `${url}${url.includes('?') ? '&' : '?'}autoplay=${desired}`;
+}
+
 export function isEmbedVideoUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   return (

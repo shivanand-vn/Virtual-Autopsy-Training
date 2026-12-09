@@ -1,8 +1,8 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../config/prisma.js';
-import { hashPassword } from '../utils/password.js';
-import { sendWelcomeAndReceiptEmail } from '../services/email.service.js';
+import { hashPassword, generateCleanTemporaryPassword } from '../utils/password.js';
+import { sendWelcomeAndReceiptEmail, sendCoursePurchaseReceiptEmail } from '../services/email.service.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { isRegistrationOtpVerified, clearRegistrationOtp } from './auth.controller.js';
 import { uploadDocument } from '../services/storage.service.js';
@@ -26,22 +26,6 @@ const completePaymentSchema = z.object({
   courseId: z.string().optional(),
   courseIds: z.union([z.string(), z.array(z.string())]).optional(),
 });
-
-function generateCleanTemporaryPassword(): string {
-  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-  const digits = '23456789';
-  const symbols = '!@#$%';
-  
-  let pass = 'VA@';
-  for (let i = 0; i < 3; i++) {
-    pass += letters.charAt(Math.floor(Math.random() * letters.length));
-  }
-  for (let i = 0; i < 3; i++) {
-    pass += digits.charAt(Math.floor(Math.random() * digits.length));
-  }
-  pass += symbols.charAt(Math.floor(Math.random() * symbols.length));
-  return pass;
-}
 
 export async function completeRegistrationAndPayment(req: Request, res: Response): Promise<void> {
   const parsed = completePaymentSchema.safeParse(req.body);
@@ -472,6 +456,10 @@ export async function purchaseCourseForExistingUser(req: Request, res: Response)
     const txnId = `VA-TXN-${Math.floor(100000 + Math.random() * 900000)}`;
 
     // 4. Create Payment Record
+    const cur = course.currency || 'GBP';
+    const sym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : '£';
+    const formattedAmount = `${sym}${course.fee.toFixed(2)}`;
+
     const payment = await prisma.payment.create({
       data: {
         transactionRef: txnId,
@@ -479,9 +467,9 @@ export async function purchaseCourseForExistingUser(req: Request, res: Response)
         courseId: course.id,
         candidateName: userRecord.fullName,
         email: userRecord.email,
-        tier: `${course.title} (£${course.fee.toFixed(2)})`,
-        amount: `£${course.fee.toFixed(2)}`,
-        currency: course.currency || 'GBP',
+        tier: `${course.title} (${formattedAmount})`,
+        amount: formattedAmount,
+        currency: cur,
         paymentMethod: paymentMethod || 'Stripe Credit Card',
         cardLast4: cardLast4 || '4242',
         status: 'COMPLETED',
@@ -526,7 +514,24 @@ export async function purchaseCourseForExistingUser(req: Request, res: Response)
       });
     }
 
-    console.log(`🎉 Student ${userRecord.email} successfully enrolled in ${course.title} (Fee: £${course.fee.toFixed(2)})`);
+    console.log(`🎉 Student ${userRecord.email} successfully enrolled in ${course.title} (Fee: ${formattedAmount})`);
+
+    const formattedDate = new Date().toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+
+    sendCoursePurchaseReceiptEmail({
+      email: userRecord.email,
+      name: userRecord.fullName,
+      transactionId: txnId,
+      amount: formattedAmount,
+      courseTitle: course.title,
+      date: formattedDate,
+    }).catch((emailErr) => {
+      console.warn('⚠️ Course purchase receipt email error:', emailErr);
+    });
 
     sendSuccess(
       res,

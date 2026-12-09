@@ -1313,7 +1313,7 @@ export async function getVideoStreamTokenByVideoId(req: Request, res: Response):
 
 export async function getPublicCourses(req: Request, res: Response): Promise<void> {
   try {
-    const cacheKey = 'cache:course:public:list:v3';
+    const cacheKey = 'cache:course:public:list:v4';
     let courses = await cacheGet<any[]>(cacheKey);
 
     if (!courses || !Array.isArray(courses) || courses.length === 0) {
@@ -1341,10 +1341,20 @@ export async function getPublicCourses(req: Request, res: Response): Promise<voi
       });
 
       courses = rawCourses.map((c) => {
-        const resolvedIntro = resolveCourseIntro(c);
         return {
           ...c,
-          ...resolvedIntro,
+          // Keep public catalog free of playable intro media; intros unlock inside Student Dashboard
+          introSource: 'none' as const,
+          introType: 'NONE' as const,
+          introTitle: null,
+          introDescription: null,
+          introVideoUrl: null,
+          introStreamUrl: null,
+          introBunnyVideoId: null,
+          introDocumentUrl: null,
+          introDocumentName: null,
+          introDocumentMimeType: null,
+          introDocumentHtml: null,
           isEnrolled: false,
           modules: redactPaidModulesForUnenrolled(c.modules),
         };
@@ -1364,7 +1374,7 @@ export async function getPublicCourses(req: Request, res: Response): Promise<voi
 export async function getPublicCourseById(req: Request, res: Response): Promise<void> {
   try {
     const courseId = req.params.id as string;
-    const cacheKey = `cache:course:public:detail:v3:${courseId}`;
+    const cacheKey = `cache:course:public:detail:v4:${courseId}`;
     let course = await cacheGet<any>(cacheKey);
 
     if (!course) {
@@ -1389,10 +1399,19 @@ export async function getPublicCourseById(req: Request, res: Response): Promise<
       });
 
       if (rawCourse) {
-        const resolvedIntro = resolveCourseIntro(rawCourse);
         course = {
           ...rawCourse,
-          ...resolvedIntro,
+          introSource: 'none' as const,
+          introType: 'NONE' as const,
+          introTitle: null,
+          introDescription: null,
+          introVideoUrl: null,
+          introStreamUrl: null,
+          introBunnyVideoId: null,
+          introDocumentUrl: null,
+          introDocumentName: null,
+          introDocumentMimeType: null,
+          introDocumentHtml: null,
           isEnrolled: false,
           modules: redactPaidModulesForUnenrolled(rawCourse.modules),
         };

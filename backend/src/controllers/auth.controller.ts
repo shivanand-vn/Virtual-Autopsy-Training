@@ -2,13 +2,14 @@ import { Request, Response } from 'express';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { prisma } from '../config/prisma.js';
-import { comparePassword, hashPassword } from '../utils/password.js';
+import { comparePassword, hashPassword, generateCleanTemporaryPassword } from '../utils/password.js';
 import { signToken } from '../utils/jwt.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { env } from '../config/env.js';
 import { AuthRequest } from '../middlewares/auth.middleware.js';
 import { uploadToCloudinary, deleteFromCloudinary } from '../services/cloudinary.service.js';
-import { sendPasswordResetOtpEmail, sendRegistrationOtpEmail } from '../services/email.service.js';
+import { uploadDocument } from '../services/storage.service.js';
+import { sendPasswordResetOtpEmail, sendRegistrationOtpEmail, sendRegistrationCredentialsEmail } from '../services/email.service.js';
 import { checkLoginRateLimit, recordFailedLogin, resetLoginRateLimit } from '../middlewares/rateLimit.middleware.js';
 
 const loginSchema = z.object({
@@ -119,6 +120,8 @@ export async function login(req: Request, res: Response): Promise<void> {
         avatar: user.avatar,
         title: user.title,
         organization: user.organization,
+        mustChangePassword: Boolean((user as any).mustChangePassword),
+        isTemporaryPassword: Boolean((user as any).mustChangePassword),
       },
       token, // Also return in body for mobile/API testing
     });
@@ -153,6 +156,7 @@ export async function getCurrentUser(req: AuthRequest, res: Response): Promise<v
       avatar: true,
       title: true,
       organization: true,
+      mustChangePassword: true,
       createdAt: true,
     },
   });
@@ -162,7 +166,13 @@ export async function getCurrentUser(req: AuthRequest, res: Response): Promise<v
     return;
   }
 
-  sendSuccess(res, 'Current user retrieved', { user });
+  sendSuccess(res, 'Current user retrieved', {
+    user: {
+      ...user,
+      mustChangePassword: Boolean(user.mustChangePassword),
+      isTemporaryPassword: Boolean(user.mustChangePassword),
+    },
+  });
 }
 
 export async function changePassword(req: AuthRequest, res: Response): Promise<void> {
@@ -196,17 +206,28 @@ export async function changePassword(req: AuthRequest, res: Response): Promise<v
       return;
     }
 
+    if ((user as any).mustChangePassword && newPassword.trim() === currentPassword.trim()) {
+      sendError(res, 'New password must be different from your temporary password.', 400);
+      return;
+    }
+
     const newHash = await hashPassword(newPassword);
     const updatedUser = await prisma.user.update({
       where: { id: user.id },
       data: {
         passwordHash: newHash,
+        mustChangePassword: false,
         tokenVersion: { increment: 1 },
       },
       select: {
         id: true,
         email: true,
+        fullName: true,
         role: true,
+        avatar: true,
+        title: true,
+        organization: true,
+        mustChangePassword: true,
         tokenVersion: true,
       },
     });
@@ -227,7 +248,20 @@ export async function changePassword(req: AuthRequest, res: Response): Promise<v
       maxAge: 7 * 24 * 60 * 60 * 1000,
     });
 
-    sendSuccess(res, 'Password changed successfully. All other active sessions have been signed out.', { token: newToken });
+    sendSuccess(res, 'Password changed successfully. All other active sessions have been signed out.', {
+      token: newToken,
+      user: {
+        id: updatedUser.id,
+        email: updatedUser.email,
+        fullName: updatedUser.fullName,
+        role: updatedUser.role,
+        avatar: updatedUser.avatar,
+        title: updatedUser.title,
+        organization: updatedUser.organization,
+        mustChangePassword: false,
+        isTemporaryPassword: false,
+      },
+    });
   } catch (error: any) {
     console.error('changePassword error:', error);
     sendError(res, error.message || 'Failed to change password', 500);
@@ -736,11 +770,20 @@ export async function sendRegistrationOtp(req: Request, res: Response): Promise<
       registrationOtpMap.set(normalizedEmail, entry);
     }
 
-    await sendRegistrationOtpEmail({
+    const dispatched = await sendRegistrationOtpEmail({
       email: normalizedEmail,
       name: (typeof fullName === 'string' && fullName.trim()) ? fullName.trim() : 'Medical Candidate',
       otp,
     });
+
+    if (!dispatched) {
+      sendError(
+        res,
+        'Unable to send OTP verification email right now. Please try again in a moment.',
+        503
+      );
+      return;
+    }
 
     sendSuccess(res, 'Verification code has been sent to your email address.', { email: normalizedEmail });
   } catch (error: any) {
@@ -792,6 +835,170 @@ export async function verifyRegistrationOtp(req: Request, res: Response): Promis
   } catch (error: any) {
     console.error('Error in verifyRegistrationOtp:', error);
     sendError(res, error.message || 'Failed to verify OTP', 500);
+  }
+}
+
+const completeRegistrationSchema = z.object({
+  fullName: z.string().min(2, 'Full name is required'),
+  email: z.string().email('Valid email address is required'),
+  countryCode: z.string().optional().default('+44'),
+  phoneNumber: z.string().optional().default(''),
+  qualification: z.string().optional().default('Medical Practitioner'),
+  professionalRole: z.string().optional().default('Forensic Pathology Fellow'),
+  organization: z.string().optional().default('Medical Institution'),
+  marketingConsent: z.union([z.boolean(), z.string().transform((v) => v === 'true')]).optional().default(false),
+  cvFileUrl: z.string().optional(),
+});
+
+/**
+ * Completes OTP-verified student registration without upfront course purchase.
+ * Creates the Student account (mustChangePassword: true), stores eligibility application,
+ * and dispatches temporary login credentials via email.
+ */
+export async function completeRegistration(req: Request, res: Response): Promise<void> {
+  const parsed = completeRegistrationSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendError(res, 'Validation failed: ' + parsed.error.issues.map((i) => i.message).join(', '), 400);
+    return;
+  }
+
+  const {
+    fullName,
+    email,
+    countryCode,
+    phoneNumber,
+    qualification,
+    professionalRole,
+    organization,
+    marketingConsent,
+    cvFileUrl,
+  } = parsed.data;
+
+  const normalizedEmail = email.toLowerCase().trim();
+
+  try {
+    const existingUser = await prisma.user.findFirst({
+      where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+    });
+
+    if (existingUser) {
+      sendError(res, 'An account with this email address already exists. Please sign in instead.', 409);
+      return;
+    }
+
+    if (!isRegistrationOtpVerified(normalizedEmail)) {
+      sendError(res, 'Please verify your email address with the OTP before completing registration.', 400);
+      return;
+    }
+
+    let finalCvUrl = cvFileUrl || '';
+    if (req.file) {
+      try {
+        const timestamp = Date.now();
+        const sanitizedFilename = req.file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
+        const fileName = `${timestamp}-${sanitizedFilename}`;
+        finalCvUrl = await uploadDocument(req.file.buffer, 'cvs', fileName, req.file.mimetype);
+      } catch (uploadErr) {
+        console.error('Failed to upload CV during registration:', uploadErr);
+      }
+    }
+
+    const temporaryPassword = generateCleanTemporaryPassword();
+    const passwordHash = await hashPassword(temporaryPassword);
+
+    const user = await prisma.user.create({
+      data: {
+        email: normalizedEmail,
+        passwordHash,
+        fullName: fullName.trim(),
+        role: 'STUDENT',
+        title: qualification || 'Medical Practitioner',
+        organization: organization.trim() || 'Medical Institution',
+        isActive: true,
+        mustChangePassword: true,
+      },
+    });
+
+    const existingApp = await prisma.application.findFirst({
+      where: { email: normalizedEmail },
+    });
+
+    if (existingApp) {
+      await prisma.application.update({
+        where: { id: existingApp.id },
+        data: {
+          userId: user.id,
+          fullName: fullName.trim(),
+          countryCode: countryCode || existingApp.countryCode,
+          phoneNumber: phoneNumber || existingApp.phoneNumber,
+          qualification: qualification || existingApp.qualification,
+          professionalRole: professionalRole || existingApp.professionalRole,
+          organization: organization || existingApp.organization,
+          cvFileUrl: finalCvUrl || existingApp.cvFileUrl,
+          marketingConsent: Boolean(marketingConsent),
+          status: 'APPROVED',
+          consent: true,
+          reviewedAt: new Date(),
+          reviewedBy: 'Email OTP Verification',
+        },
+      });
+    } else {
+      await prisma.application.create({
+        data: {
+          userId: user.id,
+          email: normalizedEmail,
+          fullName: fullName.trim(),
+          countryCode: countryCode || '+44',
+          phoneNumber: phoneNumber || '',
+          qualification: qualification || 'Medical Practitioner',
+          professionalRole: professionalRole || 'Forensic Pathology Fellow',
+          organization: organization || 'Medical Institution',
+          cvFileUrl: finalCvUrl || '',
+          marketingConsent: Boolean(marketingConsent),
+          status: 'APPROVED',
+          consent: true,
+          reviewedAt: new Date(),
+          reviewedBy: 'Email OTP Verification',
+        },
+      });
+    }
+
+    clearRegistrationOtp(normalizedEmail);
+
+    try {
+      await sendRegistrationCredentialsEmail({
+        email: normalizedEmail,
+        name: fullName.trim(),
+        temporaryPassword,
+      });
+    } catch (emailErr) {
+      console.warn('⚠️ Failed to send registration credentials email:', emailErr);
+    }
+
+    sendSuccess(
+      res,
+      {
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          role: user.role,
+          title: user.title,
+          organization: user.organization,
+          mustChangePassword: true,
+          isTemporaryPassword: true,
+        },
+        credentials: {
+          email: user.email,
+          temporaryPassword,
+        },
+      },
+      'Account verified and created. Your login details have been sent to your email.',
+      201
+    );
+  } catch (error: any) {
+    console.error('Error in completeRegistration:', error);
+    sendError(res, error.message || 'Failed to complete registration.', 500);
   }
 }
 

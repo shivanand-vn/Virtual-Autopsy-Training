@@ -4,9 +4,7 @@ import { Header } from '../../components/common/Header';
 import { PartnerFooter } from '../../components/showcase/PartnerFooter';
 import { useCourse, mapBackendCourseToFrontend } from '../../context/CourseContext';
 import { useAuth } from '../../context/AuthContext';
-import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
-import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
-import { getModuleDisplayMeta, getCourseStructureSummary, hasStandaloneIntro } from '../../lib/courseHierarchy';
+import { getModuleDisplayMeta } from '../../lib/courseHierarchy';
 import { api } from '../../lib/api';
 import {
   BookOpen,
@@ -30,12 +28,11 @@ export const CourseOverviewPage: React.FC = () => {
   const { courseId } = useParams<{ courseId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { myCourses, publicCourses, refreshCourses } = useCourse();
+  const { myCourses, publicCourses } = useCourse();
 
   const [course, setCourse] = useState<Course | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [openModuleId, setOpenModuleId] = useState<string | null>(null);
-  const [showPurchaseModal, setShowPurchaseModal] = useState<boolean>(false);
 
   // Check if currently logged in user is already enrolled in this course
   const isEnrolled = Boolean(
@@ -89,25 +86,16 @@ export const CourseOverviewPage: React.FC = () => {
 
   const handleEnrollClick = () => {
     if (!user) {
-      // Guest: redirect to register with this course selected
-      navigate(`/register?courseId=${course?.id}`);
+      navigate('/register');
       return;
     }
 
     if (isEnrolled) {
-      // Already enrolled: go straight to study
       navigate(`/my-course?courseId=${course?.id}`);
       return;
     }
 
-    // Logged in student not yet enrolled: open purchase modal
-    setShowPurchaseModal(true);
-  };
-
-  const handlePurchaseSuccess = async () => {
-    setShowPurchaseModal(false);
-    await refreshCourses();
-    navigate(`/my-course?courseId=${course?.id}`);
+    navigate(`/payment/${course?.id}`);
   };
 
   if (loading) {
@@ -224,33 +212,29 @@ export const CourseOverviewPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Free Course Introduction Media (Video or Document - Open to Everyone) */}
-              {course.introType && course.introType !== 'none' && (
-                <div className="bg-white rounded-3xl p-6 sm:p-8 border border-emerald-200/80 shadow-xs space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                    <div>
-                      <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700">
-                        FREE COURSE INTRODUCTION
-                      </span>
-                      <h2 className="text-lg font-black text-[#0A192F] mt-0.5">
-                        {course.introTitle || 'Course Introduction Preview'}
-                      </h2>
-                    </div>
-                    <span className="text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
-                      Open to Watch / Read Without Payment
-                    </span>
-                  </div>
-                  <CourseIntroViewer
-                    course={course}
-                    onEnrollClick={!isEnrolled ? handleEnrollClick : undefined}
-                    enrollLabel={
-                      user
-                        ? `Unlock Full Curriculum • £${courseFee.toFixed(2)}`
-                        : `Enroll to Unlock Full Course • £${courseFee.toFixed(2)}`
-                    }
-                  />
+              {/* Portal Free Course Intro Notice (Intro playback happens inside Student Dashboard) */}
+              <div className="bg-emerald-50/70 rounded-3xl p-6 sm:p-7 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-emerald-700">
+                    FREE STUDENT PORTAL PREVIEW
+                  </span>
+                  <h2 className="text-base sm:text-lg font-black text-[#0A192F]">
+                    Free Course Introduction Available Inside Student Dashboard
+                  </h2>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {user
+                      ? 'Watch or read the free introductory content directly in your Student Dashboard before paying for full course modules.'
+                      : 'Register free and verify your email to watch the free introductory video or document inside your Student Dashboard — no payment required to sign up.'}
+                  </p>
                 </div>
-              )}
+                <button
+                  type="button"
+                  onClick={() => navigate(user ? '/dashboard' : '/register')}
+                  className="px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl transition-colors cursor-pointer shrink-0"
+                >
+                  {user ? 'Open Dashboard Intro' : 'Register Free to Watch Intro'}
+                </button>
+              </div>
 
               {/* Comprehensive Description & Objectives */}
               <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs space-y-4">
@@ -270,33 +254,11 @@ export const CourseOverviewPage: React.FC = () => {
                     <p className="text-xs text-slate-500">Explore modules and clinical topic lessons included in this training program.</p>
                   </div>
                   <span className="text-xs font-mono font-bold text-amber-900 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
-                    {getCourseStructureSummary(course, modules)}
+                    {modules.length} Core Modules
                   </span>
                 </div>
 
                 <div className="space-y-3">
-                  {hasStandaloneIntro(course, modules) && (
-                    <div className="bg-emerald-50/70 rounded-2xl border border-emerald-200 p-4 flex items-center justify-between gap-4">
-                      <div className="flex items-center space-x-3">
-                        <span className="text-[11px] font-mono font-black bg-emerald-700 text-white px-2.5 py-0.5 rounded shrink-0">
-                          INTRO
-                        </span>
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-sm font-extrabold text-[#0A192F]">
-                              Introductory Content: {course.introTitle || 'Course Introduction'}
-                            </h3>
-                            <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
-                              Free Public Intro
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-600 mt-0.5">
-                            Preview available free above before starting Module 01.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
 
                   {modules.map((mod, idx) => {
                     const isOpen = openModuleId === mod.id;
@@ -480,15 +442,6 @@ export const CourseOverviewPage: React.FC = () => {
 
       {/* Footer */}
       <PartnerFooter />
-
-      {/* Existing Student Course Purchase Modal */}
-      {showPurchaseModal && course && (
-        <CoursePurchaseModal
-          course={course}
-          onClose={() => setShowPurchaseModal(false)}
-          onSuccess={handlePurchaseSuccess}
-        />
-      )}
     </div>
   );
 };

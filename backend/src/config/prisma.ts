@@ -6,24 +6,15 @@ import { env } from './env.js';
  * This prevents idle connection drops (OS error 10054 ConnectionReset) and pool exhaustion (P1001).
  */
 export function getOptimizedDatabaseUrl(): string | undefined {
-  const isCloudOrProd =
-    process.env.RENDER === 'true' ||
-    !!process.env.RENDER_SERVICE_ID ||
-    process.env.NODE_ENV === 'production' ||
-    env.NODE_ENV === 'production';
-
-  // Only use DIRECT_URL strictly in local machine development (where IPv6 and direct port 5432 are supported and not on Render)
-  if (!isCloudOrProd && process.env.DIRECT_URL) {
-    return process.env.DIRECT_URL.trim();
-  }
-
+  // Prefer DATABASE_URL (IPv4 PgBouncer pooler) over DIRECT_URL (IPv6-only db.*.supabase.co:5432)
+  // across both development and production so local IPv4 networks never fail P1001 on port 5432.
   const rawUrl = process.env.DATABASE_URL || env.DATABASE_URL || process.env.DIRECT_URL;
   if (!rawUrl) return undefined;
 
   let url = rawUrl.trim();
 
-  // If a direct Supabase host (db.[ref].supabase.co) is detected in production,
-  // automatically adapt to the IPv4 transaction pooler because Render Free Tier lacks IPv6 outbound
+  // If a direct Supabase host (db.[ref].supabase.co) is provided without a pooler URL,
+  // automatically adapt it to the IPv4 transaction pooler to avoid IPv6 P1001 failures.
   if (url.includes('.supabase.co')) {
     const match = url.match(/postgresql:\/\/([^:]+):([^@]+)@db\.([a-z0-9]+)\.supabase\.co(?::\d+)?\/(.+)$/i);
     if (match) {
@@ -69,19 +60,11 @@ export function getOptimizedDatabaseUrl(): string | undefined {
   return url;
 }
 
-const isCloudOrProd =
-  process.env.RENDER === 'true' ||
-  !!process.env.RENDER_SERVICE_ID ||
-  process.env.NODE_ENV === 'production' ||
-  env.NODE_ENV === 'production';
-
 const optimizedUrl = getOptimizedDatabaseUrl();
 if (optimizedUrl) {
   process.env.DATABASE_URL = optimizedUrl;
-  if (isCloudOrProd) {
-    // Overwrite DIRECT_URL with the IPv4 pooler URL so Prisma never tries to reach db.*.supabase.co via IPv6
-    process.env.DIRECT_URL = optimizedUrl;
-  }
+  // Prevent runtime Prisma Client from falling back to IPv6-only db.*.supabase.co DIRECT_URL
+  process.env.DIRECT_URL = optimizedUrl;
 }
 
 function createResilientPrismaClient() {

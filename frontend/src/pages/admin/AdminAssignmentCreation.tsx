@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { useCourse } from '../../context/CourseContext';
+import { useBusyActivity } from '../../context/ActivityGuardContext';
 import { api } from '../../lib/api';
 import {
   Plus,
@@ -67,6 +68,8 @@ export const AdminAssignmentCreationPage: React.FC = () => {
   const [formMaxScore, setFormMaxScore] = useState<number>(100);
   const [formDueDate, setFormDueDate] = useState<string>('');
   const [isUploading, setIsUploading] = useState<boolean>(false);
+
+  useBusyActivity('admin-assignment-upload', isUploading, 'upload', 'Uploading assignment attachment');
 
   // Delete & Toast State
   const [deletingId, setDeletingId] = useState<string | null>(null);

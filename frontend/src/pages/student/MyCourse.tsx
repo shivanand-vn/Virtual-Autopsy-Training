@@ -30,6 +30,7 @@ import {
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { useCourse } from '../../context/CourseContext';
 import { useAuth } from '../../context/AuthContext';
+import { useBusyActivity } from '../../context/ActivityGuardContext';
 import { api } from '../../lib/api';
 import { useCourseProgress } from '../../context/CourseProgressContext';
 import {
@@ -126,6 +127,8 @@ export const MyCoursePage: React.FC = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [studentResponseText, setStudentResponseText] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
+
+  useBusyActivity('student-assignment-upload', isUploading, 'upload', 'Uploading assignment PDF submission');
   const [uploadSuccessMessage, setUploadSuccessMessage] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [hasDownloadedTemplate, setHasDownloadedTemplate] = useState<boolean>(false);

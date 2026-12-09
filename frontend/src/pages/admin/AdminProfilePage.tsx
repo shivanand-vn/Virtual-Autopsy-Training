@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { useAuth } from '../../context/AuthContext';
+import { useBusyActivity } from '../../context/ActivityGuardContext';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { MOCK_ADMIN } from '../../types/admin';
 
 export const AdminProfilePage: React.FC = () => {
@@ -33,6 +35,10 @@ export const AdminProfilePage: React.FC = () => {
 
   const [isUploading, setIsUploading] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
+  const [showRemovePhotoModal, setShowRemovePhotoModal] = useState(false);
+
+  useBusyActivity('admin-avatar-upload', isUploading, 'upload', 'Uploading profile photo');
+  useBusyActivity('admin-avatar-delete', isRemoving, 'delete', 'Removing profile photo');
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -84,10 +90,13 @@ export const AdminProfilePage: React.FC = () => {
     }
   };
 
-  const handleAvatarRemove = async () => {
+  const handleAvatarRemove = () => {
     if (!user?.avatar) return;
-    if (!window.confirm('Are you sure you want to remove your profile photo?')) return;
+    setShowRemovePhotoModal(true);
+  };
 
+  const confirmAvatarRemove = async () => {
+    setShowRemovePhotoModal(false);
     try {
       setIsRemoving(true);
       setErrorMessage('');
@@ -467,6 +476,14 @@ export const AdminProfilePage: React.FC = () => {
           </div>
         </div>
       )}
+      <ConfirmModal
+        isOpen={showRemovePhotoModal}
+        title="Remove Profile Photo?"
+        message="Are you sure you want to remove your profile photo?"
+        confirmLabel="Remove Photo"
+        onConfirm={confirmAvatarRemove}
+        onCancel={() => setShowRemovePhotoModal(false)}
+      />
     </AdminLayout>
   );
 };

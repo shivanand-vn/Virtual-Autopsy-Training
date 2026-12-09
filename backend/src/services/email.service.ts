@@ -1,28 +1,163 @@
-import * as brevo from '@getbrevo/brevo';
+import https from 'node:https';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { env } from '../config/env.js';
 
-let apiInstance: brevo.TransactionalEmailsApi | null = null;
+interface BrevoHttpResponse<T = any> {
+  statusCode: number;
+  data: T;
+}
 
-function getBrevoClient(): brevo.TransactionalEmailsApi | null {
-  if (!env.BREVO_API_KEY) {
-    return null;
-  }
+const TRANSIENT_NET_CODES = new Set([
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ECONNABORTED',
+  'EPIPE',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EAI_AGAIN',
+]);
 
-  // Brevo REST API requires an API key starting with xkeysib-
-  if (env.BREVO_API_KEY.startsWith('xkeysib-')) {
-    if (!apiInstance) {
-      apiInstance = new brevo.TransactionalEmailsApi();
-      apiInstance.setApiKey(brevo.TransactionalEmailsApiApiKeys.apiKey, env.BREVO_API_KEY);
+function brevoHttpsRequest<T = any>({
+  path,
+  method,
+  apiKey,
+  body,
+  family = 4,
+  timeoutMs = 12000,
+}: {
+  path: string;
+  method: 'GET' | 'POST';
+  apiKey: string;
+  body?: unknown;
+  family?: 0 | 4 | 6;
+  timeoutMs?: number;
+}): Promise<BrevoHttpResponse<T>> {
+  const payload = body !== undefined ? JSON.stringify(body) : undefined;
+
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      {
+        hostname: 'api.brevo.com',
+        port: 443,
+        path,
+        method,
+        family,
+        agent: false, // Fresh TLS socket prevents pooled ECONNRESET on idle/IPv6 routes
+        timeout: timeoutMs,
+        headers: {
+          Accept: 'application/json',
+          'api-key': apiKey,
+          ...(payload
+            ? {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(payload),
+              }
+            : {}),
+        },
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (chunk) => {
+          raw += chunk;
+        });
+        res.on('end', () => {
+          const statusCode = res.statusCode || 500;
+          let parsed: any = {};
+          if (raw) {
+            try {
+              parsed = JSON.parse(raw);
+            } catch {
+              parsed = { raw };
+            }
+          }
+          if (statusCode >= 200 && statusCode < 300) {
+            resolve({ statusCode, data: parsed as T });
+            return;
+          }
+          const err = new Error(
+            parsed?.message || parsed?.code || `Brevo HTTP ${statusCode}`
+          ) as Error & { statusCode?: number; code?: string };
+          err.statusCode = statusCode;
+          reject(err);
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      const err = new Error(`Brevo REST request timed out after ${timeoutMs}ms`) as Error & {
+        code?: string;
+      };
+      err.code = 'ETIMEDOUT';
+      req.destroy(err);
+    });
+
+    req.on('error', (err) => {
+      reject(err);
+    });
+
+    if (payload) {
+      req.write(payload);
     }
-    return apiInstance;
+    req.end();
+  });
+}
+
+async function sendBrevoRestWithRetry(payload: unknown): Promise<void> {
+  const apiKey = env.BREVO_API_KEY;
+  if (!apiKey || !apiKey.startsWith('xkeysib-')) {
+    throw new Error('BREVO_API_KEY REST key is not configured');
   }
 
-  return null;
+  const attempts: Array<{ family: 0 | 4; delayMs: number }> = [
+    { family: 4, delayMs: 0 },
+    { family: 4, delayMs: 350 },
+    { family: 0, delayMs: 700 },
+  ];
+
+  let lastError: any;
+
+  for (let i = 0; i < attempts.length; i++) {
+    const { family, delayMs } = attempts[i];
+    if (delayMs > 0) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+    try {
+      await brevoHttpsRequest({
+        path: '/v3/smtp/email',
+        method: 'POST',
+        apiKey,
+        body: payload,
+        family,
+        timeoutMs: 12000,
+      });
+      return;
+    } catch (err: any) {
+      lastError = err;
+      const errCode = String(err?.code || '');
+      const errMsg = String(err?.message || '');
+      const status = Number(err?.statusCode || 0);
+      const isTransient =
+        TRANSIENT_NET_CODES.has(errCode) ||
+        errMsg.includes('ECONNRESET') ||
+        errMsg.includes('timed out') ||
+        status >= 500;
+
+      if (!isTransient || i === attempts.length - 1) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError;
 }
 
 function getSmtpTransporter(): Transporter | null {
-  if (!env.BREVO_API_KEY) {
+  // Brevo SMTP relay requires an SMTP key (xsmtpsib-...), never a REST API key (xkeysib-...)
+  const smtpKey =
+    env.BREVO_SMTP_KEY ||
+    (env.BREVO_API_KEY && !env.BREVO_API_KEY.startsWith('xkeysib-') ? env.BREVO_API_KEY : '');
+
+  if (!smtpKey) {
     return null;
   }
 
@@ -30,9 +165,12 @@ function getSmtpTransporter(): Transporter | null {
     host: 'smtp-relay.brevo.com',
     port: 587,
     secure: false,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 10000,
     auth: {
       user: env.BREVO_SENDER_EMAIL,
-      pass: env.BREVO_API_KEY,
+      pass: smtpKey,
     },
     tls: {
       rejectUnauthorized: false,
@@ -51,24 +189,23 @@ export async function sendEmail({
   subject: string;
   htmlContent: string;
 }): Promise<boolean> {
-  const restClient = getBrevoClient();
+  const hasRestKey = Boolean(env.BREVO_API_KEY && env.BREVO_API_KEY.startsWith('xkeysib-'));
 
-  if (restClient) {
+  if (hasRestKey) {
     try {
-      const sendSmtpEmail = new brevo.SendSmtpEmail();
-      sendSmtpEmail.subject = subject;
-      sendSmtpEmail.htmlContent = htmlContent;
-      sendSmtpEmail.sender = {
-        name: env.BREVO_SENDER_NAME,
-        email: env.BREVO_SENDER_EMAIL,
-      };
-      sendSmtpEmail.to = [{ email: toEmail, name: toName }];
-
-      await restClient.sendTransacEmail(sendSmtpEmail);
+      await sendBrevoRestWithRetry({
+        sender: {
+          name: env.BREVO_SENDER_NAME,
+          email: env.BREVO_SENDER_EMAIL,
+        },
+        to: [{ email: toEmail, name: toName }],
+        subject,
+        htmlContent,
+      });
       console.log(`✅ [Brevo REST API] Dispatched email to ${toEmail} (${subject})`);
       return true;
     } catch (err: any) {
-      console.warn(`⚠️ Brevo REST API dispatch failed (${err?.message || err}). Trying SMTP fallback...`);
+      console.warn(`⚠️ Brevo REST API dispatch failed after retries (${err?.message || err}).`);
     }
   }
 
@@ -86,15 +223,19 @@ export async function sendEmail({
     } catch (err: any) {
       console.warn(`⚠️ Brevo SMTP dispatch failed: ${err?.message || err}`);
     }
+  } else if (hasRestKey) {
+    console.warn(
+      'ℹ️ SMTP fallback skipped (configure BREVO_SMTP_KEY with an xsmtpsib- key to enable SMTP failover).'
+    );
   }
 
-  // Graceful fallback to console so credentials & receipt are NEVER lost
+  // Only treat console fallback as usable delivery in unconfigured local dev
   console.log('----------------------------------------------------');
   console.log(`📨 [Console Fallback Email Delivery]`);
   console.log(`Recipient: ${toName} <${toEmail}>`);
   console.log(`Subject: ${subject}`);
   console.log('----------------------------------------------------');
-  return true;
+  return !hasRestKey && !smtpTransporter;
 }
 
 export async function sendApplicationReceivedEmail(email: string, name: string) {
@@ -304,6 +445,166 @@ export async function sendWelcomeAndReceiptEmail({
   });
 }
 
+export async function sendRegistrationCredentialsEmail({
+  email,
+  name,
+  temporaryPassword,
+}: {
+  email: string;
+  name: string;
+  temporaryPassword: string;
+}) {
+  const loginUrl = `${env.FRONTEND_URL}/login`;
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <title>Welcome - Virtual Autopsy Global Solutions</title>
+      <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #0f172a; }
+        .container { max-width: 620px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }
+        .header { background: #0A192F; padding: 28px; text-align: center; color: #ffffff; }
+        .header h1 { margin: 0 0 6px 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }
+        .header p { margin: 0; font-size: 13px; color: #f59e0b; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+        .content { padding: 32px; }
+        .greeting { font-size: 16px; font-weight: bold; margin-bottom: 12px; }
+        .cred-card { background: #fefce8; border: 1px solid #fde047; border-radius: 12px; padding: 20px; margin: 24px 0; }
+        .btn { display: inline-block; background: #f59e0b; color: #0A192F; font-weight: 800; font-size: 14px; padding: 14px 28px; border-radius: 10px; text-decoration: none; margin-top: 10px; }
+        .footer { background: #f1f5f9; padding: 20px 32px; text-align: center; font-size: 12px; color: #64748b; }
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h1>Virtual Autopsy Global Solutions</h1>
+          <p>Online Fellowship Academy (UK)</p>
+        </div>
+        <div class="content">
+          <div class="greeting">Dear ${name},</div>
+          <p style="font-size: 14px; line-height: 1.6; color: #334155;">
+            Your email address has been verified and your <strong>Student Portal account</strong> is ready. You can sign in now to explore your dashboard and watch/read free course introductions before purchasing any full course.
+          </p>
+
+          <div class="cred-card">
+            <h3 style="margin: 0 0 12px 0; font-size: 14px; text-transform: uppercase; color: #854d0e; letter-spacing: 0.5px;">
+              Your Temporary Login Credentials
+            </h3>
+            <table style="width: 100%; font-size: 13px; border-collapse: collapse;">
+              <tr>
+                <td style="padding: 5px 0; color: #854d0e; font-weight: 600;">Portal URL:</td>
+                <td style="padding: 5px 0; color: #0A192F; font-weight: 700;"><a href="${loginUrl}" style="color: #d97706;">${loginUrl}</a></td>
+              </tr>
+              <tr>
+                <td style="padding: 5px 0; color: #854d0e; font-weight: 600;">Registered Email:</td>
+                <td style="padding: 5px 0; color: #0A192F; font-weight: 700; font-family: monospace;">${email}</td>
+              </tr>
+              <tr>
+                <td style="padding: 5px 0; color: #854d0e; font-weight: 600;">Temporary Password:</td>
+                <td style="padding: 5px 0; color: #0A192F; font-weight: 800; font-family: monospace; font-size: 15px;">${temporaryPassword}</td>
+              </tr>
+            </table>
+          </div>
+
+          <div style="text-align: center; margin: 28px 0 12px 0;">
+            <a href="${loginUrl}" class="btn">Sign In to Student Portal &rarr;</a>
+          </div>
+
+          <p style="font-size: 12px; color: #64748b; line-height: 1.5; margin-top: 24px;">
+            For your security, please update your temporary password after signing in. You will see a security prompt on your dashboard with an option to change it immediately.
+          </p>
+        </div>
+        <div class="footer">
+          &copy; ${new Date().getFullYear()} Virtual Autopsy Global Solutions Ltd, United Kingdom.<br/>
+          Coronial &amp; Forensic PMCT Online Training Services.
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  return sendEmail({
+    toEmail: email,
+    toName: name,
+    subject: 'Welcome to Virtual Autopsy Training - Your Temporary Login Credentials',
+    htmlContent: html,
+  });
+}
+
+export async function sendCoursePurchaseReceiptEmail({
+  email,
+  name,
+  transactionId,
+  amount,
+  courseTitle,
+  date,
+}: {
+  email: string;
+  name: string;
+  transactionId: string;
+  amount: string;
+  courseTitle: string;
+  date: string;
+}) {
+  const portalUrl = `${env.FRONTEND_URL}/my-course`;
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <title>Course Enrollment Receipt - Virtual Autopsy Global Solutions</title>
+      <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 20px; color: #0f172a; }
+        .container { max-width: 620px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; border: 1px solid #e2e8f0; }
+        .header { background: #0A192F; padding: 28px; text-align: center; color: #ffffff; }
+        .header h1 { margin: 0 0 6px 0; font-size: 22px; font-weight: 800; }
+        .header p { margin: 0; font-size: 13px; color: #f59e0b; font-weight: 600; text-transform: uppercase; letter-spacing: 1px; }
+        .content { padding: 32px; }
+        .receipt-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin: 24px 0; }
+        .btn { display: inline-block; background: #f59e0b; color: #0A192F; font-weight: 800; font-size: 14px; padding: 14px 28px; border-radius: 10px; text-decoration: none; }
+        .footer { background: #f1f5f9; padding: 20px 32px; text-align: center; font-size: 12px; color: #64748b; }
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h1>Virtual Autopsy Global Solutions</h1>
+          <p>Course Enrollment Confirmation</p>
+        </div>
+        <div class="content">
+          <p style="font-size: 16px; font-weight: bold;">Dear ${name},</p>
+          <p style="font-size: 14px; line-height: 1.6; color: #334155;">
+            Thank you for your tuition payment. All curriculum modules, clinical videos, assignments, and certification assessments for <strong>${courseTitle}</strong> are now unlocked in your Student Portal.
+          </p>
+          <div class="receipt-card">
+            <table style="width: 100%; font-size: 13px; border-collapse: collapse;">
+              <tr><td style="padding: 6px 0; color: #64748b;">Transaction ID:</td><td style="padding: 6px 0; font-weight: 700; text-align: right; font-family: monospace;">${transactionId}</td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b;">Course Unlocked:</td><td style="padding: 6px 0; font-weight: 700; text-align: right;">${courseTitle}</td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b;">Amount Paid:</td><td style="padding: 6px 0; color: #b45309; font-weight: 800; text-align: right;">${amount}</td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b;">Status:</td><td style="padding: 6px 0; color: #15803d; font-weight: 800; text-align: right;">PAID / UNLOCKED</td></tr>
+              <tr><td style="padding: 6px 0; color: #64748b;">Date:</td><td style="padding: 6px 0; font-weight: 700; text-align: right;">${date}</td></tr>
+            </table>
+          </div>
+          <div style="text-align: center; margin: 24px 0 8px 0;">
+            <a href="${portalUrl}" class="btn">Open My Course &rarr;</a>
+          </div>
+        </div>
+        <div class="footer">
+          &copy; ${new Date().getFullYear()} Virtual Autopsy Global Solutions Ltd, United Kingdom.
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  return sendEmail({
+    toEmail: email,
+    toName: name,
+    subject: `Course Unlocked - Payment Receipt (${transactionId})`,
+    htmlContent: html,
+  });
+}
+
 export async function verifyEmailService(): Promise<{
   connected: boolean;
   provider: string;
@@ -321,10 +622,14 @@ export async function verifyEmailService(): Promise<{
   }
 
   try {
-    const accountApi = new brevo.AccountApi();
-    accountApi.setApiKey(brevo.AccountApiApiKeys.apiKey, env.BREVO_API_KEY);
-    const res = await accountApi.getAccount();
-    const accountEmail = (res.body as any)?.email || env.BREVO_SENDER_EMAIL;
+    const res = await brevoHttpsRequest<{ email?: string }>({
+      path: '/v3/account',
+      method: 'GET',
+      apiKey: env.BREVO_API_KEY,
+      family: 4,
+      timeoutMs: 10000,
+    });
+    const accountEmail = res.data?.email || env.BREVO_SENDER_EMAIL;
     return {
       connected: true,
       provider: 'Brevo (REST API)',
@@ -611,7 +916,7 @@ export async function sendRegistrationOtpEmail({
         <div class="content">
           <p style="font-size: 15px; color: #334155; text-align: left;">Dear ${name},</p>
           <p style="font-size: 14px; line-height: 1.6; color: #475569; text-align: left;">
-            Thank you for beginning your registration for the Virtual Autopsy PMCT Training Fellowship. To verify your email address and authorize your enrollment payment, please enter the 6-digit verification code below:
+            Thank you for beginning your registration for the Virtual Autopsy PMCT Training Fellowship. To verify your email address and complete your student portal registration, please enter the 6-digit verification code below:
           </p>
 
           <div class="otp-box">
@@ -623,7 +928,7 @@ export async function sendRegistrationOtpEmail({
           </p>
 
           <p style="font-size: 12px; color: #64748b; line-height: 1.5; text-align: left; margin-top: 24px;">
-            If you did not initiate this registration, please disregard this email. No account or payment will be processed without verification.
+            If you did not initiate this registration, please disregard this email. No account will be created without verification.
           </p>
         </div>
         <div class="footer">

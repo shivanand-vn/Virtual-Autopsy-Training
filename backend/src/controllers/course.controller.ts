@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import mammoth from 'mammoth';
 import { prisma } from '../config/prisma.js';
 import { sendSuccess, sendError } from '../utils/response.js';
-import { generateBunnyStreamToken, createBunnyVideo, uploadBunnyVideoBuffer, deleteBunnyVideo } from '../services/bunny.service.js';
+import { generateBunnyStreamToken, createBunnyVideo, uploadBunnyVideoBuffer, deleteBunnyVideo, resolveBunnyPullZoneHost } from '../services/bunny.service.js';
 import { uploadToCloudinary, deleteFromCloudinary } from '../services/cloudinary.service.js';
 import { env } from '../config/env.js';
 import { CourseStatus, EnrollmentStatus, IntroContentType, Role } from '@prisma/client';
@@ -40,10 +40,12 @@ export function resolveCourseIntro(course: any) {
 
   if (hasExplicitVideo) {
     return {
+      introSource: 'explicit' as const,
       introType: 'VIDEO' as const,
       introTitle: course.introTitle || 'Course Introduction',
       introDescription: course.introDescription || course.shortDescription || null,
       introVideoUrl: signBunnyEmbedUrlIfNeeded(course.introVideoUrl, course.introBunnyVideoId),
+      introStreamUrl: resolveBunnyHlsStreamUrl(course.introVideoUrl, course.introBunnyVideoId),
       introBunnyVideoId: course.introBunnyVideoId || null,
       introDocumentUrl: null,
       introDocumentName: null,
@@ -54,6 +56,7 @@ export function resolveCourseIntro(course: any) {
 
   if (hasExplicitDoc) {
     return {
+      introSource: 'explicit' as const,
       introType: 'DOCUMENT' as const,
       introTitle: course.introTitle || 'Course Introduction',
       introDescription: course.introDescription || course.shortDescription || null,
@@ -66,42 +69,61 @@ export function resolveCourseIntro(course: any) {
     };
   }
 
-  // Fallback for existing courses whose first module itself is marked as free preview (do not alter original modules)
+  // Fallback for courses whose first module itself is marked as free preview (do not alter original modules)
   const previewMod = modules.find((m: any) => Boolean(m.isFreePreview));
   if (previewMod) {
-    const firstRes = (previewMod.resources || [])[0];
-    if (firstRes) {
-      if (firstRes.type === 'VIDEO_STREAM' && (firstRes.videoUrl || firstRes.bunnyVideoId)) {
-        return {
-          introType: 'VIDEO' as const,
-          introTitle: previewMod.title || firstRes.title || 'Course Introduction',
-          introDescription: previewMod.description || firstRes.description || course.shortDescription || null,
-          introVideoUrl: signBunnyEmbedUrlIfNeeded(firstRes.videoUrl, firstRes.bunnyVideoId),
-          introBunnyVideoId: firstRes.bunnyVideoId || null,
-          introDocumentUrl: null,
-          introDocumentName: null,
-          introDocumentMimeType: null,
-          introDocumentHtml: null,
-        };
-      }
+    const resList = previewMod.resources || [];
+    const videoRes = resList.find((r: any) => r.type === 'VIDEO_STREAM' && (r.videoUrl || r.bunnyVideoId));
+    const docOrTextRes = resList.find((r: any) => r.fileUrl || r.content || r.description);
+    const chosenRes = videoRes || docOrTextRes || resList[0];
 
-      if (firstRes.fileUrl || firstRes.content || firstRes.description) {
-        return {
-          introType: 'DOCUMENT' as const,
-          introTitle: previewMod.title || firstRes.title || 'Course Introduction',
-          introDescription: firstRes.content || previewMod.description || firstRes.description || null,
-          introVideoUrl: null,
-          introBunnyVideoId: null,
-          introDocumentUrl: firstRes.fileUrl || null,
-          introDocumentName: firstRes.fileUrl ? firstRes.fileUrl.split('/').pop()?.split('?')[0] : null,
-          introDocumentMimeType: firstRes.fileUrl?.toLowerCase().endsWith('.pdf') ? 'application/pdf' : null,
-          introDocumentHtml: null,
-        };
-      }
+    if (videoRes) {
+      return {
+        introSource: 'module_preview' as const,
+        introType: 'VIDEO' as const,
+        introTitle: previewMod.title || videoRes.title || 'Course Introduction',
+        introDescription: previewMod.description || videoRes.description || course.shortDescription || null,
+        introVideoUrl: signBunnyEmbedUrlIfNeeded(videoRes.videoUrl, videoRes.bunnyVideoId),
+        introStreamUrl: resolveBunnyHlsStreamUrl(videoRes.videoUrl, videoRes.bunnyVideoId),
+        introBunnyVideoId: videoRes.bunnyVideoId || null,
+        introDocumentUrl: null,
+        introDocumentName: null,
+        introDocumentMimeType: null,
+        introDocumentHtml: null,
+      };
     }
+
+    if (chosenRes && (chosenRes.fileUrl || chosenRes.content || chosenRes.description)) {
+      return {
+        introSource: 'module_preview' as const,
+        introType: 'DOCUMENT' as const,
+        introTitle: previewMod.title || chosenRes.title || 'Course Introduction',
+        introDescription: chosenRes.content || previewMod.description || chosenRes.description || null,
+        introVideoUrl: null,
+        introBunnyVideoId: null,
+        introDocumentUrl: chosenRes.fileUrl || null,
+        introDocumentName: chosenRes.fileUrl ? chosenRes.fileUrl.split('/').pop()?.split('?')[0] : null,
+        introDocumentMimeType: chosenRes.fileUrl?.toLowerCase().endsWith('.pdf') ? 'application/pdf' : null,
+        introDocumentHtml: null,
+      };
+    }
+
+    return {
+      introSource: 'module_preview' as const,
+      introType: 'NONE' as const,
+      introTitle: previewMod.title || null,
+      introDescription: previewMod.description || null,
+      introVideoUrl: null,
+      introBunnyVideoId: null,
+      introDocumentUrl: null,
+      introDocumentName: null,
+      introDocumentMimeType: null,
+      introDocumentHtml: null,
+    };
   }
 
   return {
+    introSource: 'none' as const,
     introType: 'NONE' as const,
     introTitle: course.introTitle || null,
     introDescription: course.introDescription || null,
@@ -168,6 +190,26 @@ function redactPaidModulesForUnenrolled(modules: any[]) {
   });
 }
 
+export function resolveBunnyHlsStreamUrl(url: string | null | undefined, videoId?: string | null): string | null {
+  if (url?.includes('abdaf5ab-4983-4101-927d-35d02d2f44d4') || videoId === 'abdaf5ab-4983-4101-927d-35d02d2f44d4') {
+    return null;
+  }
+
+  const embedMatch = url?.match(/embed\/\d+\/([a-zA-Z0-9-]+)/);
+  const cdnMatch = url?.match(/b-cdn\.net\/([a-zA-Z0-9-]+)\/playlist\.m3u8/i);
+  const resolvedId = embedMatch?.[1] || cdnMatch?.[1] || videoId || null;
+  if (!resolvedId || resolvedId.startsWith('pmct-')) {
+    return null;
+  }
+
+  try {
+    return generateBunnyStreamToken(resolvedId, 365 * 24 * 3600).streamUrl;
+  } catch (err) {
+    console.warn('Failed to resolve Bunny HLS stream URL:', err);
+    return null;
+  }
+}
+
 export function signBunnyEmbedUrlIfNeeded(url: string | null | undefined, videoId?: string | null): string {
   // If a topic has a known dummy/broken Bunny ID, fallback to sample autopsy video
   if (url?.includes('abdaf5ab-4983-4101-927d-35d02d2f44d4') || videoId === 'abdaf5ab-4983-4101-927d-35d02d2f44d4') {
@@ -177,15 +219,23 @@ export function signBunnyEmbedUrlIfNeeded(url: string | null | undefined, videoI
   const effectiveUrl = url || (videoId && !videoId.startsWith('pmct-') ? `https://iframe.mediadelivery.net/embed/${env.BUNNY_STREAM_LIBRARY_ID || '764331'}/${videoId}` : (videoId?.startsWith('pmct-') ? '/autopsy.mp4' : ''));
   if (!effectiveUrl) return url || '';
 
-  if (effectiveUrl.includes('iframe.mediadelivery.net') && !effectiveUrl.includes('token=')) {
-    const match = effectiveUrl.match(/embed\/\d+\/([a-zA-Z0-9-]+)/);
-    const id = match ? match[1] : videoId;
-    if (id && !id.startsWith('pmct-')) {
-      try {
-        const streamToken = generateBunnyStreamToken(id, 365 * 24 * 3600);
-        return streamToken.embedUrl;
-      } catch (err) {
-        console.warn('Failed to sign Bunny embed URL:', err);
+  if (effectiveUrl.includes('iframe.mediadelivery.net')) {
+    const expiresMatch = effectiveUrl.match(/[?&]expires=(\d+)/);
+    const isMissingOrExpiring =
+      !effectiveUrl.includes('token=') ||
+      !expiresMatch ||
+      Number(expiresMatch[1]) <= Math.floor(Date.now() / 1000) + 60;
+
+    if (isMissingOrExpiring) {
+      const match = effectiveUrl.match(/embed\/\d+\/([a-zA-Z0-9-]+)/);
+      const id = match ? match[1] : videoId;
+      if (id && !id.startsWith('pmct-')) {
+        try {
+          const streamToken = generateBunnyStreamToken(id, 365 * 24 * 3600);
+          return streamToken.embedUrl;
+        } catch (err) {
+          console.warn('Failed to sign Bunny embed URL:', err);
+        }
       }
     }
   }
@@ -261,6 +311,7 @@ export async function getAllCourses(req: Request, res: Response): Promise<void> 
             description: r.description || r.content || null,
             content: r.content || r.description || null,
             videoUrl: signBunnyEmbedUrlIfNeeded(r.videoUrl, r.bunnyVideoId),
+            streamUrl: resolveBunnyHlsStreamUrl(r.videoUrl, r.bunnyVideoId),
             isLocked: false,
           })),
           assignments: ((m as any).assignments || []).map((asgn: any) => {
@@ -399,6 +450,7 @@ export async function getCourseById(req: Request, res: Response): Promise<void> 
           description: r.description || r.content || null,
           content: r.content || r.description || null,
           videoUrl: signBunnyEmbedUrlIfNeeded(r.videoUrl, r.bunnyVideoId),
+          streamUrl: resolveBunnyHlsStreamUrl(r.videoUrl, r.bunnyVideoId),
         })),
         isCompleted: progress.isCompleted,
         lastVideoTimestamp: progress.lastVideoTimestamp,
@@ -1037,7 +1089,7 @@ export async function uploadCourseMediaHandler(req: Request, res: Response): Pro
         await uploadBunnyVideoBuffer(bunnyGuid, req.file.buffer);
 
         const libraryId = env.BUNNY_STREAM_LIBRARY_ID || '764331';
-        const pullZone = env.BUNNY_STREAM_PULL_ZONE || 'vz-6c065033-dcc.b-cdn.net';
+        const pullZone = resolveBunnyPullZoneHost();
         
         // Responsive Bunny embed player URL & HLS direct playlist URL with signed authentication token
         let embedUrl = `https://iframe.mediadelivery.net/embed/${libraryId}/${bunnyGuid}`;
@@ -1153,7 +1205,7 @@ export async function uploadCourseMediaHandler(req: Request, res: Response): Pro
 
 export async function deleteCourseMediaHandler(req: Request, res: Response): Promise<void> {
   try {
-    const { url, bunnyVideoId, provider } = req.body;
+    const { url, bunnyVideoId, provider, source } = req.body;
 
     if (!url && !bunnyVideoId) {
       sendError(res, 'Media URL or video ID is required for deletion', 400);
@@ -1162,12 +1214,37 @@ export async function deleteCourseMediaHandler(req: Request, res: Response): Pro
 
     let deleted = false;
 
-    // 1. Delete from Bunny Stream if it is a Bunny video
+    // 1. Delete from Bunny Stream if it is a Bunny video (skip remote delete if still referenced by another topic/course)
     if (bunnyVideoId || provider === 'bunny' || (url && (url.includes('mediadelivery.net') || url.includes('bunny')))) {
       const vidId = bunnyVideoId || url?.split('/').filter(Boolean).pop()?.split('?')[0];
       if (vidId) {
-        deleted = await deleteBunnyVideo(vidId);
-        console.log(`[Media Delete] Deleted Bunny video ${vidId}: ${deleted}`);
+        const refInResources = await prisma.resource.count({
+          where: {
+            OR: [
+              { bunnyVideoId: vidId },
+              { videoUrl: { contains: vidId } },
+            ],
+          },
+        });
+        const refInCourses = await prisma.course.count({
+          where: {
+            OR: [
+              { introBunnyVideoId: vidId },
+              { introVideoUrl: { contains: vidId } },
+            ],
+          },
+        });
+        const shouldSkip =
+          (source === 'course_intro' && refInResources > 0) ||
+          (source === 'module_topic' && refInCourses > 0) ||
+          refInResources + refInCourses > 1;
+
+        if (shouldSkip) {
+          console.log(`[Media Delete] Skipped remote Bunny delete for shared video ${vidId} (resources=${refInResources}, courses=${refInCourses})`);
+        } else {
+          deleted = await deleteBunnyVideo(vidId);
+          console.log(`[Media Delete] Deleted Bunny video ${vidId}: ${deleted}`);
+        }
       }
     }
 
@@ -1236,10 +1313,10 @@ export async function getVideoStreamTokenByVideoId(req: Request, res: Response):
 
 export async function getPublicCourses(req: Request, res: Response): Promise<void> {
   try {
-    const cacheKey = 'cache:course:public:list:v2';
+    const cacheKey = 'cache:course:public:list:v3';
     let courses = await cacheGet<any[]>(cacheKey);
 
-    if (!courses) {
+    if (!courses || !Array.isArray(courses) || courses.length === 0) {
       const rawCourses = await prisma.course.findMany({
         where: {
           status: CourseStatus.PUBLISHED,
@@ -1273,7 +1350,7 @@ export async function getPublicCourses(req: Request, res: Response): Promise<voi
         };
       });
 
-      if (courses) {
+      if (courses.length > 0) {
         await cacheSet(cacheKey, courses, 3600);
       }
     }
@@ -1287,7 +1364,7 @@ export async function getPublicCourses(req: Request, res: Response): Promise<voi
 export async function getPublicCourseById(req: Request, res: Response): Promise<void> {
   try {
     const courseId = req.params.id as string;
-    const cacheKey = `cache:course:public:detail:v2:${courseId}`;
+    const cacheKey = `cache:course:public:detail:v3:${courseId}`;
     let course = await cacheGet<any>(cacheKey);
 
     if (!course) {
@@ -1436,6 +1513,7 @@ export async function getMyCourses(req: Request, res: Response): Promise<void> {
           resources: m.resources.map((r) => ({
             ...r,
             videoUrl: signBunnyEmbedUrlIfNeeded(r.videoUrl, r.bunnyVideoId),
+            streamUrl: resolveBunnyHlsStreamUrl(r.videoUrl, r.bunnyVideoId),
             isLocked: false,
           })),
         };

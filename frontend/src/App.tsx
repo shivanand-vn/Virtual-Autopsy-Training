@@ -9,6 +9,7 @@ import { QuestionBankProvider } from './context/QuestionBankContext';
 import { CourseProvider } from './context/CourseContext';
 import { FinalExamProvider } from './context/FinalExamContext';
 import { ScrollToTop } from './components/common/ScrollToTop';
+import { ActivityGuardProvider } from './context/ActivityGuardContext';
 
 import { LandingPage } from './pages/public/LandingPage';
 import { CourseOverviewPage } from './pages/public/CourseOverview';
@@ -64,8 +65,9 @@ export const App: React.FC = () => {
               <QuestionBankProvider>
                 <FinalExamProvider>
                   <Router>
-                    <ScrollToTop />
-                    <Routes>
+                    <ActivityGuardProvider>
+                      <ScrollToTop />
+                      <Routes>
                       {/* Public Course Landing Page & Auth Routes */}
                       <Route path="/" element={<LandingPage />} />
                       <Route path="/landing" element={<LandingPage />} />
@@ -414,6 +416,7 @@ export const App: React.FC = () => {
                       {/* Default route opens Public Landing Page */}
                       <Route path="*" element={<Navigate to="/" replace />} />
                     </Routes>
+                    </ActivityGuardProvider>
                   </Router>
                 </FinalExamProvider>
               </QuestionBankProvider>

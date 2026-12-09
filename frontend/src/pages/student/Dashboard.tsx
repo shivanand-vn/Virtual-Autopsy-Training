@@ -28,6 +28,7 @@ import { CertificateCard } from '../../components/certificate/CertificateCard';
 import { SecurityNoticeModal } from '../../components/auth/SecurityNoticeModal';
 import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
 import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
+import { getModuleDisplayMeta, getCourseStructureSummary, hasStandaloneIntro } from '../../lib/courseHierarchy';
 import type { Course } from '../../types/course';
 
 export const DashboardPage: React.FC = () => {
@@ -372,10 +373,18 @@ export const DashboardPage: React.FC = () => {
           <div className="lg:col-span-2 space-y-6">
             {/* Continue Learning Banner */}
             {activeModule ? (
+              (() => {
+                const activeModIdx = Math.max(0, modules.findIndex((m) => m.id === activeModule.id));
+                const activeMeta = getModuleDisplayMeta(modules, activeModIdx);
+                return (
               <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-700 bg-amber-50 border border-amber-200/60 px-2.5 py-1 rounded-full">
-                    Current Module
+                  <span className={`text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-full border ${
+                    activeMeta.isIntroModule
+                      ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                      : 'text-amber-700 bg-amber-50 border-amber-200/60'
+                  }`}>
+                    {activeMeta.isIntroModule ? 'Introductory Content' : 'Current Module'}
                   </span>
                   <span className="text-xs text-slate-400 font-medium">
                     Topics: {activeModCompletedCount} of {activeModTopics.length} Completed
@@ -384,7 +393,7 @@ export const DashboardPage: React.FC = () => {
 
                 <div>
                   <h2 className="text-xl font-extrabold text-[#0A192F]">
-                    Module 0{activeModule.moduleNumber}: {activeModule.title}
+                    {activeMeta.heading}
                   </h2>
                   <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                     {activeModule.description}
@@ -454,6 +463,8 @@ export const DashboardPage: React.FC = () => {
                   </button>
                 </div>
               </div>
+                );
+              })()
             ) : (
               <div className="bg-white p-8 rounded-3xl border border-slate-200/80 text-center text-slate-400 space-y-2">
                 <p className="font-bold text-xs">No active module available.</p>
@@ -464,16 +475,41 @@ export const DashboardPage: React.FC = () => {
             <div className="bg-white p-6 rounded-3xl border border-slate-200/80 shadow-xs space-y-4">
               <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                 <h3 className="font-extrabold text-base text-[#0A192F]">Course Modules Breakdown</h3>
-                <span className="text-xs text-slate-500 font-medium">{modules.length} Total Modules</span>
+                <span className="text-xs text-slate-500 font-medium">{getCourseStructureSummary(activeCourse, modules)}</span>
               </div>
 
               <div className="space-y-3">
-                {modules.map((mod) => {
+                {hasStandaloneIntro(activeCourse, modules) && (
+                  <div
+                    onClick={() => navigate('/my-course?intro=1')}
+                    className="border border-emerald-200 bg-emerald-50/40 hover:bg-emerald-50 rounded-2xl p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center space-x-3 min-w-0">
+                      <div className="px-2.5 h-9 rounded-xl bg-emerald-700 text-white font-black text-[11px] flex items-center justify-center shrink-0">
+                        INTRO
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-xs sm:text-sm text-[#0A192F] truncate">
+                          Introductory Content: {activeCourse?.introTitle || 'Course Introduction'}
+                        </h4>
+                        <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                          Open & Free Introductory Material • Click to Open
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-[10px] sm:text-[11px] px-2.5 py-1 rounded-full font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0">
+                      Introductory
+                    </span>
+                  </div>
+                )}
+
+                {modules.map((mod, idx) => {
                   const isExpanded = expandedModuleId === mod.id;
                   const modStatus = getModuleStatus(mod.id);
                   const assessmentUnlocked = isModuleAssessmentUnlocked(mod.id);
                   const modTopics = mod.topics || [];
                   const modDoneTopics = modTopics.filter((t) => Boolean(completedTopicIds[t.id])).length;
+                  const meta = getModuleDisplayMeta(modules, idx);
 
                   return (
                     <div
@@ -494,19 +530,21 @@ export const DashboardPage: React.FC = () => {
                       >
                         <div className="flex items-center space-x-2.5 sm:space-x-3.5 min-w-0 flex-1">
                           <div
-                            className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
-                              modStatus === 'completed'
-                                ? 'bg-emerald-500 text-white'
+                            className={`h-9 rounded-xl flex items-center justify-center font-bold shrink-0 ${
+                              meta.isIntroModule
+                                ? 'px-2.5 bg-emerald-700 text-white text-[11px]'
+                                : modStatus === 'completed'
+                                ? 'w-9 bg-emerald-500 text-white text-sm'
                                 : modStatus === 'in_progress' || modStatus === 'waiting_for_assessment'
-                                ? 'bg-amber-500 text-slate-950 font-extrabold'
-                                : 'bg-slate-200 text-slate-500'
+                                ? 'w-9 bg-amber-500 text-slate-950 font-extrabold text-sm'
+                                : 'w-9 bg-slate-200 text-slate-500 text-sm'
                             }`}
                           >
-                            0{mod.moduleNumber}
+                            {meta.badgeText}
                           </div>
                           <div className="min-w-0 flex-1">
                             <h4 className="font-bold text-xs sm:text-sm text-[#0A192F] truncate">
-                              {mod.title}
+                              {meta.heading}
                             </h4>
                             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10px] sm:text-xs text-slate-500 mt-0.5">
                               <span className="truncate">{modDoneTopics}/{modTopics.length} <span className="hidden xs:inline">Topics </span>Completed</span>

@@ -32,9 +32,16 @@ import { useCourse } from '../../context/CourseContext';
 import { useAuth } from '../../context/AuthContext';
 import { api } from '../../lib/api';
 import { useCourseProgress } from '../../context/CourseProgressContext';
-import { isEmbedVideoUrl, normalizeVideoUrl } from '../../lib/videoUtils';
+import {
+  extractBunnyVideoId,
+  isBunnyTokenMissingOrExpired,
+  normalizeBunnyStreamUrl,
+  normalizeVideoUrl,
+} from '../../lib/videoUtils';
+import { BunnyVideoPlayer } from '../../components/course/BunnyVideoPlayer';
 import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
 import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
+import { getModuleDisplayMeta, getCourseStructureSummary, hasStandaloneIntro } from '../../lib/courseHierarchy';
 
 export const MyCoursePage: React.FC = () => {
   const navigate = useNavigate();
@@ -79,12 +86,33 @@ export const MyCoursePage: React.FC = () => {
 
   const hasCourseData = Boolean(activeCourse && activeCourse.modules && activeCourse.modules.length > 0);
   const modules = activeCourse?.modules || [];
+  const isStandaloneIntroCourse = hasStandaloneIntro(activeCourse, modules);
 
   // 1. DYNAMIC MODULE SELECTION
   const currentModule =
     modules.find((m) => m.id === paramModuleId) ||
     modules.find((m) => m.status === 'published') ||
     modules[0] || { id: '', moduleNumber: 1, title: '', topics: [] };
+
+  const currentModuleIndex = Math.max(0, modules.findIndex((m) => m.id === currentModule.id));
+  const currentModuleMeta = getModuleDisplayMeta(modules, currentModuleIndex);
+
+  const [isViewingStandaloneIntro, setIsViewingStandaloneIntro] = useState<boolean>(() =>
+    Boolean(isStandaloneIntroCourse && (!paramModuleId || searchParams.get('intro') === '1'))
+  );
+
+  useEffect(() => {
+    const wantIntro = searchParams.get('intro') === '1';
+    if (wantIntro && isStandaloneIntroCourse) {
+      setIsViewingStandaloneIntro(true);
+    } else if (paramModuleId || paramLessonId) {
+      setIsViewingStandaloneIntro(false);
+    } else if (isStandaloneIntroCourse) {
+      setIsViewingStandaloneIntro(true);
+    } else {
+      setIsViewingStandaloneIntro(false);
+    }
+  }, [activeCourse?.id, isStandaloneIntroCourse, paramModuleId, paramLessonId, searchParams]);
 
   const [activeSection, setActiveSection] = useState<'topic' | 'assignment' | 'test'>(
     paramLessonId === 'assignment' ? 'assignment' : paramLessonId === 'test' ? 'test' : 'topic'
@@ -250,11 +278,13 @@ export const MyCoursePage: React.FC = () => {
   const hasReadCurrentTheory = currentTopic ? Boolean(theoryReadMap[currentTopic.id]) : false;
   const theoryScrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // Auto-resolve signed Bunny DRM Stream token if videoUrl is unsigned or needs fresh token
+  // Auto-resolve signed Bunny DRM Stream token & direct HLS URL if needed
   const [activeVideoUrl, setActiveVideoUrl] = useState<string>('');
+  const [activeStreamUrl, setActiveStreamUrl] = useState<string>('');
 
   useEffect(() => {
     if (!currentTopic) return;
+    let cancelled = false;
     let rawUrl = currentTopic.videoUrl || '';
     const norm = normalizeVideoUrl(rawUrl);
     if (norm.url) rawUrl = norm.url;
@@ -262,33 +292,47 @@ export const MyCoursePage: React.FC = () => {
 
     // Fallback dead dummy Bunny IDs or sample pmct topics to the local autopsy video
     if (rawUrl.includes('abdaf5ab-4983-4101-927d-35d02d2f44d4') || rawBunnyId === 'abdaf5ab-4983-4101-927d-35d02d2f44d4') {
-      rawUrl = '/autopsy.mp4';
+      setActiveStreamUrl('');
+      setActiveVideoUrl('/autopsy.mp4');
+      return;
     } else if (!rawUrl && rawBunnyId) {
       if (rawBunnyId.startsWith('pmct-')) {
-        rawUrl = '/autopsy.mp4';
-      } else {
-        rawUrl = `https://iframe.mediadelivery.net/embed/764331/${rawBunnyId}`;
-      }
-    }
-
-    if (rawUrl && rawUrl.includes('iframe.mediadelivery.net') && !rawUrl.includes('token=')) {
-      const match = rawUrl.match(/embed\/\d+\/([a-zA-Z0-9-]+)/);
-      const vidId = match?.[1] || rawBunnyId;
-      if (vidId && !vidId.startsWith('pmct-')) {
-        api.get<{ embedUrl: string }>(`/courses/stream-token/${vidId}`)
-          .then((res) => {
-            if (res?.data?.embedUrl) {
-              setActiveVideoUrl(res.data.embedUrl);
-            } else {
-              setActiveVideoUrl(rawUrl);
-            }
-          })
-          .catch(() => setActiveVideoUrl(rawUrl));
+        setActiveStreamUrl('');
+        setActiveVideoUrl('/autopsy.mp4');
         return;
       }
+      rawUrl = `https://iframe.mediadelivery.net/embed/820490/${rawBunnyId}`;
     }
+
+    const vidId = extractBunnyVideoId(rawUrl, rawBunnyId);
+    const existingStreamUrl = normalizeBunnyStreamUrl(currentTopic.streamUrl);
+
+    if (vidId && (!existingStreamUrl || isBunnyTokenMissingOrExpired(existingStreamUrl) || isBunnyTokenMissingOrExpired(rawUrl))) {
+      setActiveStreamUrl(existingStreamUrl);
+      setActiveVideoUrl(rawUrl);
+      api.get<{ embedUrl?: string; streamUrl?: string }>(`/courses/stream-token/${vidId}`)
+        .then((res) => {
+          if (cancelled) return;
+          if (res?.data?.streamUrl) {
+            setActiveStreamUrl(normalizeBunnyStreamUrl(res.data.streamUrl));
+          }
+          if (res?.data?.embedUrl) {
+            setActiveVideoUrl(res.data.embedUrl);
+          } else {
+            setActiveVideoUrl(rawUrl);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setActiveVideoUrl(rawUrl);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setActiveStreamUrl(existingStreamUrl);
     setActiveVideoUrl(rawUrl);
-  }, [currentTopic?.id, currentTopic?.videoUrl, currentTopic?.bunnyVideoId]);
+  }, [currentTopic?.id, currentTopic?.videoUrl, currentTopic?.streamUrl, currentTopic?.bunnyVideoId]);
 
   // Bunny Stream / Player.js & postMessage event listeners
   useEffect(() => {
@@ -464,9 +508,8 @@ export const MyCoursePage: React.FC = () => {
     return () => clearTimeout(timer);
   }, [currentTopic, markTopicCompleted]);
 
-  // Formatted 2-digit module number
-  const formattedModuleNumber =
-    currentModule.moduleNumber < 10 ? `0${currentModule.moduleNumber}` : `${currentModule.moduleNumber}`;
+  // Formatted 2-digit module number (for fallback assignment/quiz labels)
+  const formattedModuleNumber = currentModuleMeta.badgeText;
 
   // Previous assessment result if attempted
   const pastAssessmentResult = getAssessmentResult(currentModule.id);
@@ -481,6 +524,7 @@ export const MyCoursePage: React.FC = () => {
       showGatingMessage('This lesson is locked. Please watch preceding videos completely or finish reading lessons to unlock.');
       return;
     }
+    setIsViewingStandaloneIntro(false);
     setSelectedTopicId(topId);
     setActiveSection('topic');
     setExpandedModuleId(modId);
@@ -492,6 +536,7 @@ export const MyCoursePage: React.FC = () => {
       showGatingMessage('This module is locked. Please complete the preceding module first.');
       return;
     }
+    setIsViewingStandaloneIntro(false);
     setActiveSection('assignment');
     setExpandedModuleId(modId);
     navigate(`/my-course/${modId}/assignment`);
@@ -502,13 +547,34 @@ export const MyCoursePage: React.FC = () => {
       showGatingMessage('This module is locked. Please complete the preceding module first.');
       return;
     }
+    setIsViewingStandaloneIntro(false);
     setActiveSection('test');
     setExpandedModuleId(modId);
     navigate(`/my-course/${modId}/test`);
   };
 
+  const goToStandaloneIntro = () => {
+    if (!isStandaloneIntroCourse) return;
+    setIsViewingStandaloneIntro(true);
+    navigate('/my-course?intro=1');
+  };
+
+  const goToFirstModuleStart = () => {
+    const firstMod = modules[0];
+    if (!firstMod) return;
+    const firstTopic = firstMod.topics?.[0];
+    if (firstTopic) {
+      goToTopic(firstMod.id, firstTopic.id);
+    } else {
+      goToAssignment(firstMod.id);
+    }
+  };
+
   // Previous & Next Button Actions
   const handlePrevious = () => {
+    if (isViewingStandaloneIntro && isStandaloneIntroCourse) {
+      return;
+    }
     if (activeSection === 'test') {
       goToAssignment(currentModule.id);
     } else if (activeSection === 'assignment') {
@@ -520,10 +586,16 @@ export const MyCoursePage: React.FC = () => {
     } else if (currentTopicIndex > 0) {
       const prevTopic = currentModule.topics[currentTopicIndex - 1];
       goToTopic(currentModule.id, prevTopic.id);
+    } else if (isStandaloneIntroCourse && currentModuleIndex === 0) {
+      goToStandaloneIntro();
     }
   };
 
   const handleNext = () => {
+    if (isViewingStandaloneIntro && isStandaloneIntroCourse) {
+      goToFirstModuleStart();
+      return;
+    }
     if (activeSection === 'topic') {
       if (!isCurrentTopicCompleted) {
         showGatingMessage();
@@ -939,24 +1011,36 @@ export const MyCoursePage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-500">
             <span className="text-amber-700 font-bold">My Course</span>
             <span>/</span>
-            <span className="text-slate-800 font-bold">
-              Module {formattedModuleNumber}: {currentModule.title}
-            </span>
-            <span>/</span>
-            {activeSection === 'topic' ? (
-              <span className="bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-md font-bold">
-                Topic {currentTopicIndex + 1} of {totalTopics} • {currentTopic?.contentType === 'video' ? 'Video' : currentTopic?.contentType === 'assignment' ? 'Assignment' : 'Theory'} Lesson
-              </span>
-            ) : activeSection === 'assignment' ? (
-              <span className="bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-md font-bold inline-flex items-center space-x-1">
-                <FileCheck className="w-3.5 h-3.5" />
-                <span>Level 2: Module Assignment</span>
-              </span>
+            {isViewingStandaloneIntro && isStandaloneIntroCourse ? (
+              <>
+                <span className="text-slate-800 font-bold">Introductory Content</span>
+                <span>/</span>
+                <span className="bg-emerald-100 text-emerald-900 px-2.5 py-0.5 rounded-md font-bold">
+                  {activeCourse.introTitle || 'Course Introduction'}
+                </span>
+              </>
             ) : (
-              <span className="bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-md font-bold inline-flex items-center space-x-1">
-                <Award className="w-3.5 h-3.5" />
-                <span>Level 3: Module Test (Practice Quiz)</span>
-              </span>
+              <>
+                <span className="text-slate-800 font-bold">
+                  {currentModuleMeta.heading}
+                </span>
+                <span>/</span>
+                {activeSection === 'topic' ? (
+                  <span className="bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-md font-bold">
+                    Topic {currentTopicIndex + 1} of {totalTopics} • {currentTopic?.contentType === 'video' ? 'Video' : currentTopic?.contentType === 'assignment' ? 'Assignment' : 'Theory'} Lesson
+                  </span>
+                ) : activeSection === 'assignment' ? (
+                  <span className="bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-md font-bold inline-flex items-center space-x-1">
+                    <FileCheck className="w-3.5 h-3.5" />
+                    <span>Level 2: Module Assignment</span>
+                  </span>
+                ) : (
+                  <span className="bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-md font-bold inline-flex items-center space-x-1">
+                    <Award className="w-3.5 h-3.5" />
+                    <span>Level 3: Module Test (Practice Quiz)</span>
+                  </span>
+                )}
+              </>
             )}
           </div>
 
@@ -982,21 +1066,45 @@ export const MyCoursePage: React.FC = () => {
             </button>
 
             {/* PREVIOUS BUTTON */}
-            <button
-              onClick={handlePrevious}
-              disabled={activeSection === 'topic' && currentTopicIndex === 0}
-              className={`inline-flex items-center space-x-1 text-xs font-bold px-3 py-2 rounded-xl transition-colors ${
-                activeSection === 'topic' && currentTopicIndex === 0
-                  ? 'bg-slate-100 text-slate-300 cursor-not-allowed border border-slate-200/50'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer'
-              }`}
-            >
-              <ChevronLeft className="w-4 h-4" />
-              <span>Previous</span>
-            </button>
+            {(() => {
+              const canReturnToIntro =
+                isStandaloneIntroCourse &&
+                !isViewingStandaloneIntro &&
+                currentModuleIndex === 0 &&
+                activeSection === 'topic' &&
+                currentTopicIndex === 0;
+              const isPreviousDisabled =
+                (isViewingStandaloneIntro && isStandaloneIntroCourse) ||
+                (activeSection === 'topic' && currentTopicIndex === 0 && !canReturnToIntro);
+
+              return (
+                <button
+                  onClick={handlePrevious}
+                  disabled={isPreviousDisabled}
+                  className={`inline-flex items-center space-x-1 text-xs font-bold px-3 py-2 rounded-xl transition-colors ${
+                    isPreviousDisabled
+                      ? 'bg-slate-100 text-slate-300 cursor-not-allowed border border-slate-200/50'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer'
+                  }`}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>{canReturnToIntro ? 'Intro' : 'Previous'}</span>
+                </button>
+              );
+            })()}
 
             {/* NEXT BUTTON */}
-            {activeSection === 'topic' ? (
+            {isViewingStandaloneIntro && isStandaloneIntroCourse ? (
+              modules[0] ? (
+                <button
+                  onClick={goToFirstModuleStart}
+                  className="inline-flex items-center space-x-1.5 text-xs font-black text-slate-950 bg-amber-500 hover:bg-amber-400 px-4 py-2 rounded-xl shadow-md transition-all cursor-pointer"
+                >
+                  <span>Start {getModuleDisplayMeta(modules, 0).shortLabel}</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              ) : null
+            ) : activeSection === 'topic' ? (
               (() => {
                 const isLastTopic = currentTopicIndex >= totalTopics - 1;
                 const nextTopic = !isLastTopic ? currentModule.topics[currentTopicIndex + 1] : null;
@@ -1394,8 +1502,35 @@ export const MyCoursePage: React.FC = () => {
           {/* Main Learning Content Column (2 Spans) */}
           <div className="lg:col-span-2 space-y-6">
 
+            {/* STANDALONE INTRODUCTORY CONTENT STAGE (STARTS BEFORE MODULE 01) */}
+            {isViewingStandaloneIntro && isStandaloneIntroCourse && activeCourse ? (
+              <div className="space-y-4">
+                <div className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                      Introductory Content • Start Here
+                    </span>
+                    <h2 className="text-lg font-extrabold text-[#0A192F] mt-1">
+                      {activeCourse.introTitle || 'Course Introduction'}
+                    </h2>
+                  </div>
+                  {modules[0]?.topics?.[0] && (
+                    <button
+                      type="button"
+                      onClick={() => goToTopic(modules[0].id, modules[0].topics[0].id)}
+                      className="inline-flex items-center space-x-1.5 px-4 py-2.5 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-extrabold text-xs rounded-xl shadow-xs transition-all cursor-pointer shrink-0"
+                    >
+                      <span>Start {getModuleDisplayMeta(modules, 0).shortLabel}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+                <CourseIntroViewer course={activeCourse} />
+              </div>
+            ) : null}
+
             {/* PRIMARY LEARNING STAGE: ACTIVE TOPIC PLAYER & THEORY READER */}
-            {activeSection === 'topic' && currentTopic && (
+            {!(isViewingStandaloneIntro && isStandaloneIntroCourse) && activeSection === 'topic' && currentTopic && (
               <div className="space-y-4">
                 <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="min-w-0">
@@ -1606,29 +1741,17 @@ export const MyCoursePage: React.FC = () => {
                     </div>
 
                     <div className="relative aspect-video bg-black flex items-center justify-center overflow-hidden">
-                      {activeVideoUrl ? (
-                        isEmbedVideoUrl(activeVideoUrl) ? (
-                          <iframe
-                            ref={iframeRef}
-                            src={`${activeVideoUrl}${activeVideoUrl.includes('?') ? '&' : '?'}autoplay=false`}
-                            loading="lazy"
-                            className="w-full h-full border-0"
-                            allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
-                            allowFullScreen
-                          />
-                        ) : (
-                          <video
-                            src={activeVideoUrl}
-                            controls
-                            poster={currentTopic.thumbnail || undefined}
-                            preload="metadata"
-                            onTimeUpdate={handleHtml5TimeUpdate}
-                            onEnded={handleHtml5VideoEnded}
-                            className="w-full h-full object-contain bg-black"
-                          >
-                            Your browser does not support HTML5 video playback.
-                          </video>
-                        )
+                      {activeStreamUrl || activeVideoUrl ? (
+                        <BunnyVideoPlayer
+                          streamUrl={activeStreamUrl}
+                          embedUrl={activeVideoUrl}
+                          bunnyVideoId={extractBunnyVideoId(activeVideoUrl, currentTopic.bunnyVideoId) || undefined}
+                          poster={currentTopic.thumbnail || undefined}
+                          title={currentTopic.title}
+                          iframeRef={iframeRef}
+                          onTimeUpdate={handleHtml5TimeUpdate}
+                          onEnded={handleHtml5VideoEnded}
+                        />
                       ) : (
                         <>
                           <img
@@ -1709,7 +1832,7 @@ export const MyCoursePage: React.FC = () => {
             )}
 
             {/* TAB CONTENT 2: LEVEL 2 MODULE ASSIGNMENT WORKSPACE */}
-            {activeSection === 'assignment' && (
+            {!(isViewingStandaloneIntro && isStandaloneIntroCourse) && activeSection === 'assignment' && (
               <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
                   <div>
@@ -2072,7 +2195,7 @@ export const MyCoursePage: React.FC = () => {
             )}
 
             {/* TAB CONTENT 3: LEVEL 3 MODULE TEST (PRACTICE QUIZ) WORKSPACE */}
-            {activeSection === 'test' && (
+            {!(isViewingStandaloneIntro && isStandaloneIntroCourse) && activeSection === 'test' && (
               <div className="bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-xs space-y-6">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
                   <div>
@@ -2192,20 +2315,45 @@ export const MyCoursePage: React.FC = () => {
                   <p className="text-xs text-slate-500">Learning Topics, Assignment & Practice Quiz.</p>
                 </div>
                 <span className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
-                  {modules.length} Modules Total
+                  {getCourseStructureSummary(activeCourse, modules)}
                 </span>
               </div>
 
               <div className="space-y-4">
-                {modules.map((mod) => {
+                {isStandaloneIntroCourse && activeCourse && (
+                  <div
+                    onClick={goToStandaloneIntro}
+                    className={`border rounded-2xl p-4 cursor-pointer transition-all flex items-center justify-between gap-3 ${
+                      isViewingStandaloneIntro
+                        ? 'border-emerald-500 ring-2 ring-emerald-400/20 bg-emerald-50/40'
+                        : 'border-emerald-200 bg-emerald-50/20 hover:bg-emerald-50/40'
+                    }`}
+                  >
+                    <div className="flex items-center space-x-3 min-w-0">
+                      <div className="px-2.5 h-9 rounded-2xl bg-emerald-700 text-white font-black text-[10px] tracking-wider flex items-center justify-center shrink-0">
+                        INTRO
+                      </div>
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-xs text-[#0A192F] truncate">
+                          Introductory Content: {activeCourse.introTitle || 'Course Introduction'}
+                        </h4>
+                        <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                          Open & Free Introductory Material
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {modules.map((mod, modIdx) => {
                   const isModUnlocked = isModuleUnlocked(mod.id);
                   const isModDone = isModuleCompletedByStudent(mod.id);
-                  const isSelected = mod.id === currentModule.id;
+                  const isSelected = !isViewingStandaloneIntro && mod.id === currentModule.id;
                   const isExpanded = expandedModuleId === mod.id;
                   const compCount = mod.topics.filter((t) => completedTopicIds[t.id]).length;
                   const totalCount = mod.topics.length;
                   const progPercent = totalCount > 0 ? Math.round((compCount / totalCount) * 100) : 0;
-                  const modPaddedNum = mod.moduleNumber < 10 ? `0${mod.moduleNumber}` : `${mod.moduleNumber}`;
+                  const meta = getModuleDisplayMeta(modules, modIdx);
 
                   return (
                     <div
@@ -2225,21 +2373,23 @@ export const MyCoursePage: React.FC = () => {
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center space-x-3 min-w-0">
                             <div
-                              className={`w-9 h-9 rounded-2xl flex items-center justify-center font-black text-xs shrink-0 shadow-2xs ${
+                              className={`h-9 rounded-2xl flex items-center justify-center font-black shrink-0 shadow-2xs ${
                                 !isModUnlocked
-                                  ? 'bg-slate-200 text-slate-500'
+                                  ? 'w-9 bg-slate-200 text-slate-500 text-xs'
+                                  : meta.isIntroModule
+                                  ? 'px-2.5 bg-emerald-700 text-white text-[10px] tracking-wider'
                                   : isSelected
-                                  ? 'bg-amber-500 text-slate-950 font-black'
+                                  ? 'w-9 bg-amber-500 text-slate-950 font-black text-xs'
                                   : isModDone
-                                  ? 'bg-emerald-500 text-white'
-                                  : 'bg-slate-200 text-slate-600'
+                                  ? 'w-9 bg-emerald-500 text-white text-xs'
+                                  : 'w-9 bg-slate-200 text-slate-600 text-xs'
                               }`}
                             >
-                              {!isModUnlocked ? <Lock className="w-4 h-4 text-slate-500" /> : modPaddedNum}
+                              {!isModUnlocked ? <Lock className="w-4 h-4 text-slate-500" /> : meta.badgeText}
                             </div>
                             <div className="min-w-0">
                               <h4 className="font-bold text-xs text-[#0A192F] truncate">
-                                Module {mod.moduleNumber}: {mod.title}
+                                {meta.heading}
                               </h4>
                               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
                                 {!isModUnlocked ? (

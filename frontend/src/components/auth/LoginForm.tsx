@@ -17,20 +17,26 @@ interface LoginFormProps {
 export const LoginForm: React.FC<LoginFormProps> = ({ onFlipToRegister }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const passedEmail = (location.state as any)?.email || '';
-  const resetSuccess = Boolean((location.state as any)?.resetSuccess);
+  const navState = (location.state as any) || {};
+  const passedEmail = navState.prefillEmail || navState.email || '';
+  const passedPassword = navState.prefillPassword || '';
+  const resetSuccess = Boolean(navState.resetSuccess);
   const { login } = useAuth();
   const [formData, setFormData] = useState<LoginFormData>({
     email: passedEmail,
-    password: '',
+    password: passedPassword,
     rememberMe: false,
   });
 
   React.useEffect(() => {
-    if (passedEmail) {
-      setFormData((prev) => ({ ...prev, email: passedEmail }));
+    if (passedEmail || passedPassword) {
+      setFormData((prev) => ({
+        ...prev,
+        ...(passedEmail ? { email: passedEmail } : {}),
+        ...(passedPassword ? { password: passedPassword } : {}),
+      }));
     }
-  }, [passedEmail]);
+  }, [passedEmail, passedPassword]);
 
   const [errors, setErrors] = useState<FormErrors>({});
   const [isLoading, setIsLoading] = useState(false);

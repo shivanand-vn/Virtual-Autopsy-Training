@@ -14,10 +14,10 @@ export const FlippableAuthContainer: React.FC = () => {
     setIsFlipped(location.pathname === '/login');
   }, [location.pathname]);
 
-  const handleFlipToLogin = () => {
+  const handleFlipToLogin = (loginState?: { prefillEmail?: string; prefillPassword?: string; fromRegistration?: boolean }) => {
     setIsFlipped(true);
     setTimeout(() => {
-      navigate('/login');
+      navigate('/login', loginState ? { state: loginState } : undefined);
     }, 350);
   };
 

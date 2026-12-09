@@ -5,9 +5,17 @@ import { useCourse, mapBackendCourseToFrontend } from '../../context/CourseConte
 import { useQuestionBank } from '../../context/QuestionBankContext';
 import { type ContentType, type IntroContentType, type CourseModule, type Topic, type ModuleAssignment, type ModuleTest } from '../../types/course';
 import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
+import { BunnyVideoPlayer } from '../../components/course/BunnyVideoPlayer';
 import { type BankQuestion, type QuestionType, type QuestionOption } from '../../types/questionBank';
 import { api } from '../../lib/api';
-import { normalizeVideoUrl, isEmbedVideoUrl } from '../../lib/videoUtils';
+import {
+  extractBunnyVideoId,
+  isBunnyEmbedUrl,
+  isBunnyTokenMissingOrExpired,
+  normalizeBunnyStreamUrl,
+  normalizeVideoUrl,
+} from '../../lib/videoUtils';
+import { getModuleDisplayMeta } from '../../lib/courseHierarchy';
 import {
   ArrowLeft,
   Plus,
@@ -59,6 +67,7 @@ export const AdminCourseForm: React.FC = () => {
   const [introTitle, setIntroTitle] = useState('');
   const [introDescription, setIntroDescription] = useState('');
   const [introVideoUrl, setIntroVideoUrl] = useState('');
+  const [introStreamUrl, setIntroStreamUrl] = useState('');
   const [introBunnyVideoId, setIntroBunnyVideoId] = useState('');
   const [introVideoFileName, setIntroVideoFileName] = useState<string | null>(null);
   const [isUploadingIntroVideo, setIsUploadingIntroVideo] = useState(false);
@@ -155,6 +164,7 @@ export const AdminCourseForm: React.FC = () => {
   const [topicContentType, setTopicContentType] = useState<ContentType>('theory');
   const [topicContent, setTopicContent] = useState('');
   const [topicVideoUrl, setTopicVideoUrl] = useState('');
+  const [topicStreamUrl, setTopicStreamUrl] = useState('');
   const [topicBunnyVideoId, setTopicBunnyVideoId] = useState<string | null>(null);
   const [requiredWatchPercentage, setRequiredWatchPercentage] = useState<number>(99);
   const [assignmentInstructions, setAssignmentInstructions] = useState('');
@@ -191,25 +201,25 @@ export const AdminCourseForm: React.FC = () => {
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  // Auto-sign Bunny video URLs if an unsigned embed URL is present
+  // Auto-resolve signed Bunny video & direct HLS stream URLs
   useEffect(() => {
-    if (topicVideoUrl && topicVideoUrl.includes('iframe.mediadelivery.net') && !topicVideoUrl.includes('token=')) {
-      const match = topicVideoUrl.match(/embed\/\d+\/([a-zA-Z0-9-]+)/);
-      if (match && match[1]) {
-        const videoId = match[1];
-        setTopicBunnyVideoId(videoId);
-        api.get<{ embedUrl: string }>(`/courses/stream-token/${videoId}`)
-          .then((res) => {
-            if (res?.data?.embedUrl) {
-              setTopicVideoUrl(res.data.embedUrl);
-            }
-          })
-          .catch((err) => {
-            console.warn('Could not auto-sign stream embed URL:', err);
-          });
-      }
+    const vidId = extractBunnyVideoId(topicVideoUrl, topicBunnyVideoId);
+    if (vidId && (!topicStreamUrl || (isBunnyEmbedUrl(topicVideoUrl) && isBunnyTokenMissingOrExpired(topicVideoUrl)))) {
+      setTopicBunnyVideoId(vidId);
+      api.get<{ embedUrl?: string; streamUrl?: string }>(`/courses/stream-token/${vidId}`)
+        .then((res) => {
+          if (res?.data?.streamUrl) {
+            setTopicStreamUrl(normalizeBunnyStreamUrl(res.data.streamUrl));
+          }
+          if (res?.data?.embedUrl && isBunnyTokenMissingOrExpired(topicVideoUrl)) {
+            setTopicVideoUrl(res.data.embedUrl);
+          }
+        })
+        .catch((err) => {
+          console.warn('Could not auto-sign stream embed URL:', err);
+        });
     }
-  }, [topicVideoUrl]);
+  }, [topicVideoUrl, topicStreamUrl, topicBunnyVideoId]);
 
   const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -240,7 +250,7 @@ export const AdminCourseForm: React.FC = () => {
       const formData = new FormData();
       formData.append('file', file);
 
-      const response = await api.upload<{ url: string; fileName: string; bunnyVideoId?: string }>(
+      const response = await api.upload<{ url: string; streamUrl?: string; fileName: string; bunnyVideoId?: string }>(
         '/courses/upload-media',
         formData,
         (percent) => setVideoUploadProgress(percent),
@@ -248,6 +258,7 @@ export const AdminCourseForm: React.FC = () => {
       );
       if (response && response.data && response.data.url) {
         setTopicVideoUrl(response.data.url);
+        setTopicStreamUrl(response.data.streamUrl ? normalizeBunnyStreamUrl(response.data.streamUrl) : '');
         if (response.data.bunnyVideoId) {
           setTopicBunnyVideoId(response.data.bunnyVideoId);
         }
@@ -467,13 +478,14 @@ export const AdminCourseForm: React.FC = () => {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await api.upload<{ url: string; fileName: string; bunnyVideoId?: string }>(
+      const res = await api.upload<{ url: string; streamUrl?: string; fileName: string; bunnyVideoId?: string }>(
         '/courses/upload-media',
         formData,
         (percent) => setIntroVideoProgress(percent)
       );
       if (res?.data?.url) {
         setIntroVideoUrl(res.data.url);
+        setIntroStreamUrl(res.data.streamUrl ? normalizeBunnyStreamUrl(res.data.streamUrl) : '');
         if (res.data.bunnyVideoId) setIntroBunnyVideoId(res.data.bunnyVideoId);
         setIntroVideoProgress(100);
       } else {
@@ -490,15 +502,26 @@ export const AdminCourseForm: React.FC = () => {
     const urlToDelete = introVideoUrl;
     const bunnyToDelete = introBunnyVideoId;
     setIntroVideoUrl('');
+    setIntroStreamUrl('');
     setIntroBunnyVideoId('');
     setIntroVideoFileName(null);
     setIntroVideoError(null);
-    if ((urlToDelete && urlToDelete.startsWith('http')) || bunnyToDelete) {
+
+    // Do not delete Bunny video if a module topic references the same video
+    const usedInModuleTopic = modules.some((m) =>
+      m.topics.some(
+        (t) =>
+          (bunnyToDelete && t.bunnyVideoId === bunnyToDelete) ||
+          (urlToDelete && t.videoUrl === urlToDelete)
+      )
+    );
+    if (!usedInModuleTopic && ((urlToDelete && urlToDelete.startsWith('http')) || bunnyToDelete)) {
       try {
         await api.post('/courses/delete-media', {
           url: urlToDelete,
           bunnyVideoId: bunnyToDelete,
           provider: 'bunny',
+          source: 'course_intro',
         });
       } catch (err) {
         console.warn('Failed to delete intro video:', err);
@@ -590,6 +613,7 @@ export const AdminCourseForm: React.FC = () => {
     const urlToDelete = topicVideoUrl;
     const bunnyIdToDelete = topicBunnyVideoId;
     setTopicVideoUrl('');
+    setTopicStreamUrl('');
     setTopicBunnyVideoId(null);
     setUploadedVideoFileName(null);
     setVideoUploadError(null);
@@ -600,6 +624,7 @@ export const AdminCourseForm: React.FC = () => {
           url: urlToDelete,
           bunnyVideoId: bunnyIdToDelete,
           provider: 'bunny',
+          source: 'module_topic',
         });
       } catch (err) {
         console.warn('Failed to delete video from storage:', err);
@@ -614,12 +639,19 @@ export const AdminCourseForm: React.FC = () => {
     if (!isEditing || !courseId) return;
 
     const populateCourse = (existing: any) => {
-      const resolvedIntroType: IntroContentType =
-        existing.introType === 'video'
-          ? 'video'
-          : existing.introType === 'document'
-          ? 'document'
-          : 'none';
+      const hasModuleFreePreview =
+        existing.introSource === 'module_preview' ||
+        (Array.isArray(existing.modules) &&
+          existing.modules.some((m: any) => Boolean(m.isFreePreview)) &&
+          existing.introSource !== 'explicit');
+
+      const resolvedIntroType: IntroContentType = hasModuleFreePreview
+        ? 'none'
+        : existing.introType === 'video'
+        ? 'video'
+        : existing.introType === 'document'
+        ? 'document'
+        : 'none';
       const meta = {
         name: existing.name || existing.title || '',
         shortDescription: existing.shortDescription || '',
@@ -631,12 +663,12 @@ export const AdminCourseForm: React.FC = () => {
         isPublishedOnLanding: existing.isPublishedOnLanding !== undefined ? Boolean(existing.isPublishedOnLanding) : true,
         order: existing.order !== undefined ? Number(existing.order) : 1,
         introType: resolvedIntroType,
-        introTitle: existing.introTitle || '',
-        introDescription: existing.introDescription || '',
-        introVideoUrl: existing.introVideoUrl || '',
-        introBunnyVideoId: existing.introBunnyVideoId || '',
-        introDocumentUrl: existing.introDocumentUrl || '',
-        introDocumentName: existing.introDocumentName || '',
+        introTitle: hasModuleFreePreview ? '' : (existing.introTitle || ''),
+        introDescription: hasModuleFreePreview ? '' : (existing.introDescription || ''),
+        introVideoUrl: hasModuleFreePreview ? '' : (existing.introVideoUrl || ''),
+        introBunnyVideoId: hasModuleFreePreview ? '' : (existing.introBunnyVideoId || ''),
+        introDocumentUrl: hasModuleFreePreview ? '' : (existing.introDocumentUrl || ''),
+        introDocumentName: hasModuleFreePreview ? '' : (existing.introDocumentName || ''),
       };
       setCourseName(meta.name);
       setShortDescription(meta.shortDescription);
@@ -651,6 +683,7 @@ export const AdminCourseForm: React.FC = () => {
       setIntroTitle(meta.introTitle);
       setIntroDescription(meta.introDescription);
       setIntroVideoUrl(meta.introVideoUrl);
+      setIntroStreamUrl(hasModuleFreePreview ? '' : normalizeBunnyStreamUrl(existing.introStreamUrl));
       setIntroBunnyVideoId(meta.introBunnyVideoId);
       setIntroDocumentUrl(meta.introDocumentUrl);
       setIntroDocumentName(meta.introDocumentName);
@@ -695,6 +728,15 @@ export const AdminCourseForm: React.FC = () => {
     }
   }, [isEditing, courseId, getCourse]);
 
+  // Support deep linking directly to the Introductory Content uploader (#course-intro)
+  useEffect(() => {
+    if (window.location.hash !== '#course-intro') return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('course-intro')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [isEditing, courseId]);
+
   // MODULE HANDLERS
   const openAddModuleModal = () => {
     setEditingModuleId(null);
@@ -716,11 +758,28 @@ export const AdminCourseForm: React.FC = () => {
     e.preventDefault();
     if (!moduleTitle.trim()) return;
 
+    if (moduleIsFreePreview) {
+      // Module serves as the free public intro; clear standalone course-level intro to prevent duplication
+      setIntroType('none');
+      setIntroTitle('');
+      setIntroDescription('');
+      setIntroVideoUrl('');
+      setIntroStreamUrl('');
+      setIntroBunnyVideoId('');
+      setIntroVideoFileName(null);
+      setIntroDocumentUrl('');
+      setIntroDocumentName('');
+      setIntroDocumentMimeType('');
+      setIntroDocumentHtml('');
+    }
+
     if (editingModuleId) {
       setModules((prev) =>
         prev.map((m) =>
           m.id === editingModuleId
             ? { ...m, title: moduleTitle, description: moduleDescription, isFreePreview: moduleIsFreePreview }
+            : moduleIsFreePreview
+            ? { ...m, isFreePreview: false }
             : m
         )
       );
@@ -739,7 +798,11 @@ export const AdminCourseForm: React.FC = () => {
         isFreePreview: moduleIsFreePreview,
         topics: []
       };
-      setModules((prev) => [...prev, newMod]);
+      setModules((prev) =>
+        moduleIsFreePreview
+          ? [...prev.map((m) => ({ ...m, isFreePreview: false })), newMod]
+          : [...prev, newMod]
+      );
     }
 
     setShowModuleModal(false);
@@ -1142,6 +1205,8 @@ export const AdminCourseForm: React.FC = () => {
     setTopicContentType('theory');
     setTopicContent('');
     setTopicVideoUrl('');
+    setTopicStreamUrl('');
+    setTopicBunnyVideoId(null);
     setRequiredWatchPercentage(99);
     setAssignmentInstructions('');
     setSubmissionInstructions('');
@@ -1197,6 +1262,7 @@ export const AdminCourseForm: React.FC = () => {
     const resolvedVideoUrl = norm.url || rawVideoUrl;
     const resolvedBunnyId = top.bunnyVideoId || norm.bunnyVideoId || (resolvedVideoUrl?.match(/embed\/\d+\/([a-zA-Z0-9-]+)/)?.[1]) || null;
     setTopicVideoUrl(resolvedVideoUrl);
+    setTopicStreamUrl(normalizeBunnyStreamUrl(top.streamUrl));
     setTopicBunnyVideoId(resolvedBunnyId);
 
     setRequiredWatchPercentage(99);
@@ -1380,8 +1446,12 @@ export const AdminCourseForm: React.FC = () => {
       return;
     }
 
-    // Prompt admin confirmation if publishing course to Landing Page
-    if (isPublishedOnLanding && status === 'published') {
+    // Prompt admin confirmation only when newly publishing to Landing Page
+    const wasAlreadyLiveOnLanding =
+      isEditing &&
+      initialCourseMeta?.status === 'published' &&
+      initialCourseMeta?.isPublishedOnLanding === true;
+    if (isPublishedOnLanding && status === 'published' && !wasAlreadyLiveOnLanding) {
       setShowPublishConfirmModal(true);
     } else {
       executeSaveCourse(isPublishedOnLanding);
@@ -1392,6 +1462,17 @@ export const AdminCourseForm: React.FC = () => {
     setShowPublishConfirmModal(false);
     setIsSaving(true);
     setValidationError(null);
+
+    const activeFreePreviewMod = modules.find((m) => Boolean(m.isFreePreview));
+    const effectiveIntroType: IntroContentType = activeFreePreviewMod ? 'none' : introType;
+    const effectiveIntroTitle = activeFreePreviewMod ? '' : introTitle;
+    const effectiveIntroDescription = activeFreePreviewMod ? '' : introDescription;
+    const effectiveIntroVideoUrl = effectiveIntroType === 'video' ? introVideoUrl : '';
+    const effectiveIntroBunnyVideoId = effectiveIntroType === 'video' ? introBunnyVideoId : '';
+    const effectiveIntroDocumentUrl = effectiveIntroType === 'document' ? introDocumentUrl : '';
+    const effectiveIntroDocumentName = effectiveIntroType === 'document' ? introDocumentName : '';
+    const effectiveIntroDocumentMimeType = effectiveIntroType === 'document' ? introDocumentMimeType : '';
+    const effectiveIntroDocumentHtml = effectiveIntroType === 'document' ? introDocumentHtml : '';
 
     try {
       if (isEditing && courseId) {
@@ -1406,13 +1487,13 @@ export const AdminCourseForm: React.FC = () => {
           courseFee !== initialCourseMeta.fee ||
           publishOnLanding !== initialCourseMeta.isPublishedOnLanding ||
           order !== initialCourseMeta.order ||
-          introType !== initialCourseMeta.introType ||
-          (introTitle || '').trim() !== (initialCourseMeta.introTitle || '').trim() ||
-          (introDescription || '').trim() !== (initialCourseMeta.introDescription || '').trim() ||
-          (introVideoUrl || '') !== (initialCourseMeta.introVideoUrl || '') ||
-          (introBunnyVideoId || '') !== (initialCourseMeta.introBunnyVideoId || '') ||
-          (introDocumentUrl || '') !== (initialCourseMeta.introDocumentUrl || '') ||
-          (introDocumentName || '') !== (initialCourseMeta.introDocumentName || '');
+          effectiveIntroType !== initialCourseMeta.introType ||
+          (effectiveIntroTitle || '').trim() !== (initialCourseMeta.introTitle || '').trim() ||
+          (effectiveIntroDescription || '').trim() !== (initialCourseMeta.introDescription || '').trim() ||
+          (effectiveIntroVideoUrl || '') !== (initialCourseMeta.introVideoUrl || '') ||
+          (effectiveIntroBunnyVideoId || '') !== (initialCourseMeta.introBunnyVideoId || '') ||
+          (effectiveIntroDocumentUrl || '') !== (initialCourseMeta.introDocumentUrl || '') ||
+          (effectiveIntroDocumentName || '') !== (initialCourseMeta.introDocumentName || '');
 
         if (isCourseMetaChanged) {
           await api.put(`/courses/${courseId}`, {
@@ -1426,15 +1507,15 @@ export const AdminCourseForm: React.FC = () => {
             currency: 'GBP',
             isPublishedOnLanding: publishOnLanding,
             order,
-            introType: introType.toUpperCase(),
-            introTitle: introTitle || null,
-            introDescription: introDescription || null,
-            introVideoUrl: introType === 'video' ? (introVideoUrl || null) : null,
-            introBunnyVideoId: introType === 'video' ? (introBunnyVideoId || null) : null,
-            introDocumentUrl: introType === 'document' ? (introDocumentUrl || null) : null,
-            introDocumentName: introType === 'document' ? (introDocumentName || null) : null,
-            introDocumentMimeType: introType === 'document' ? (introDocumentMimeType || null) : null,
-            introDocumentHtml: introType === 'document' ? (introDocumentHtml || null) : null,
+            introType: effectiveIntroType.toUpperCase(),
+            introTitle: effectiveIntroTitle || null,
+            introDescription: effectiveIntroDescription || null,
+            introVideoUrl: effectiveIntroType === 'video' ? (effectiveIntroVideoUrl || null) : null,
+            introBunnyVideoId: effectiveIntroType === 'video' ? (effectiveIntroBunnyVideoId || null) : null,
+            introDocumentUrl: effectiveIntroType === 'document' ? (effectiveIntroDocumentUrl || null) : null,
+            introDocumentName: effectiveIntroType === 'document' ? (effectiveIntroDocumentName || null) : null,
+            introDocumentMimeType: effectiveIntroType === 'document' ? (effectiveIntroDocumentMimeType || null) : null,
+            introDocumentHtml: effectiveIntroType === 'document' ? (effectiveIntroDocumentHtml || null) : null,
           });
         }
 
@@ -1605,15 +1686,15 @@ export const AdminCourseForm: React.FC = () => {
           currency: 'GBP',
           isPublishedOnLanding: publishOnLanding,
           order,
-          introType,
-          introTitle: introTitle || undefined,
-          introDescription: introDescription || undefined,
-          introVideoUrl: introType === 'video' ? introVideoUrl : undefined,
-          introBunnyVideoId: introType === 'video' ? introBunnyVideoId : undefined,
-          introDocumentUrl: introType === 'document' ? introDocumentUrl : undefined,
-          introDocumentName: introType === 'document' ? introDocumentName : undefined,
-          introDocumentMimeType: introType === 'document' ? introDocumentMimeType : undefined,
-          introDocumentHtml: introType === 'document' ? introDocumentHtml : undefined,
+          introType: effectiveIntroType,
+          introTitle: effectiveIntroTitle || undefined,
+          introDescription: effectiveIntroDescription || undefined,
+          introVideoUrl: effectiveIntroType === 'video' ? effectiveIntroVideoUrl : undefined,
+          introBunnyVideoId: effectiveIntroType === 'video' ? effectiveIntroBunnyVideoId : undefined,
+          introDocumentUrl: effectiveIntroType === 'document' ? effectiveIntroDocumentUrl : undefined,
+          introDocumentName: effectiveIntroType === 'document' ? effectiveIntroDocumentName : undefined,
+          introDocumentMimeType: effectiveIntroType === 'document' ? effectiveIntroDocumentMimeType : undefined,
+          introDocumentHtml: effectiveIntroType === 'document' ? effectiveIntroDocumentHtml : undefined,
           modules,
         }, false);
 
@@ -1634,15 +1715,15 @@ export const AdminCourseForm: React.FC = () => {
           currency: 'GBP',
           isPublishedOnLanding: publishOnLanding,
           order,
-          introType,
-          introTitle: introTitle || undefined,
-          introDescription: introDescription || undefined,
-          introVideoUrl: introType === 'video' ? introVideoUrl : undefined,
-          introBunnyVideoId: introType === 'video' ? introBunnyVideoId : undefined,
-          introDocumentUrl: introType === 'document' ? introDocumentUrl : undefined,
-          introDocumentName: introType === 'document' ? introDocumentName : undefined,
-          introDocumentMimeType: introType === 'document' ? introDocumentMimeType : undefined,
-          introDocumentHtml: introType === 'document' ? introDocumentHtml : undefined,
+          introType: effectiveIntroType,
+          introTitle: effectiveIntroTitle || undefined,
+          introDescription: effectiveIntroDescription || undefined,
+          introVideoUrl: effectiveIntroType === 'video' ? effectiveIntroVideoUrl : undefined,
+          introBunnyVideoId: effectiveIntroType === 'video' ? effectiveIntroBunnyVideoId : undefined,
+          introDocumentUrl: effectiveIntroType === 'document' ? effectiveIntroDocumentUrl : undefined,
+          introDocumentName: effectiveIntroType === 'document' ? effectiveIntroDocumentName : undefined,
+          introDocumentMimeType: effectiveIntroType === 'document' ? effectiveIntroDocumentMimeType : undefined,
+          introDocumentHtml: effectiveIntroType === 'document' ? effectiveIntroDocumentHtml : undefined,
           modules,
         };
 
@@ -1783,7 +1864,13 @@ export const AdminCourseForm: React.FC = () => {
                   <label className="block text-xs font-bold text-[#0A192F] mb-1.5">Publish Status</label>
                   <select
                     value={status}
-                    onChange={(e) => setStatus(e.target.value as 'draft' | 'published')}
+                    onChange={(e) => {
+                      const nextStatus = e.target.value as 'draft' | 'published';
+                      setStatus(nextStatus);
+                      if (nextStatus === 'published' && status === 'draft') {
+                        setIsPublishedOnLanding(true);
+                      }
+                    }}
                     className="w-full text-xs p-3 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400 text-slate-800 font-bold"
                   >
                     <option value="published">Published</option>
@@ -1849,208 +1936,299 @@ export const AdminCourseForm: React.FC = () => {
                 )}
               </div>
 
-              {/* FREE PUBLIC COURSE INTRODUCTION (VIDEO OR .DOC/.DOCX/.PDF) */}
-              <div className="p-5 rounded-2xl bg-gradient-to-br from-emerald-50/60 to-slate-50 border border-emerald-200/90 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-200/70 pb-3">
-                  <div>
-                    <div className="flex items-center space-x-2">
-                      <Sparkles className="w-4 h-4 text-emerald-600" />
-                      <h4 className="text-xs font-black uppercase tracking-wider text-[#0A192F]">
-                        Course Introduction Media (Open & Free to Everyone)
-                      </h4>
-                    </div>
-                    <p className="text-[11px] text-slate-600 mt-0.5">
-                      Depending on the details provided for this course, upload an Introduction Video or an Introduction Document (.doc, .docx, .pdf). Visitors can view this free on the Landing Page & Overview; all modules below require payment.
-                    </p>
-                  </div>
-                </div>
+              {/* FREE PUBLIC COURSE INTRODUCTION (UNIFIED: FIRST MODULE OR STANDALONE VIDEO/DOC) */}
+              {(() => {
+                const freePreviewMod = modules.find((m) => Boolean(m.isFreePreview));
+                const previewVideoTopic = freePreviewMod?.topics?.find(
+                  (t) => t.contentType === 'video' && ((t.videoUrl && t.videoUrl !== '/autopsy.mp4') || t.bunnyVideoId)
+                );
+                const previewDocTopic = freePreviewMod?.topics?.find(
+                  (t) => t.pdfUrl || t.content || t.description
+                );
 
-                {/* Format Selector */}
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    { key: 'none', label: 'No Intro Media', icon: X },
-                    { key: 'video', label: 'Introduction Video (.mp4 / .webm)', icon: Video },
-                    { key: 'document', label: 'Introduction Document (.doc / .docx / .pdf)', icon: FileText },
-                  ].map((opt) => {
-                    const IconComp = opt.icon;
-                    const active = introType === opt.key;
-                    return (
+                return (
+                  <div id="course-intro" className="p-5 rounded-2xl bg-gradient-to-br from-emerald-50/60 to-slate-50 border border-emerald-200/90 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-emerald-200/70 pb-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-emerald-600" />
+                          <h4 className="text-xs font-black uppercase tracking-wider text-[#0A192F]">
+                            Introductory Content (Open & Free to Everyone)
+                          </h4>
+                          <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
+                            Starts Course Before Module 01
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 mt-0.5">
+                          Every course starts with Introductory Content (Video or .doc/.docx/.pdf Document) displayed free on the Landing Page, Overview, and Student Portal before Module 01. All modules below require payment.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Unified Mode Selector (No Intro | Introduction Video | Introduction Document) */}
+                    <div className="flex flex-wrap gap-2">
                       <button
-                        key={opt.key}
                         type="button"
-                        onClick={() => setIntroType(opt.key as IntroContentType)}
+                        onClick={() => {
+                          setModules((prev) => prev.map((m) => ({ ...m, isFreePreview: false })));
+                          setIntroType('none');
+                        }}
                         className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer border ${
-                          active
+                          !freePreviewMod && introType === 'none'
                             ? 'bg-[#0A192F] text-white border-[#0A192F] shadow-xs'
                             : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                         }`}
                       >
-                        <IconComp className={`w-3.5 h-3.5 ${active ? 'text-amber-400' : 'text-slate-500'}`} />
-                        <span>{opt.label}</span>
+                        <X className={`w-3.5 h-3.5 ${!freePreviewMod && introType === 'none' ? 'text-amber-400' : 'text-slate-500'}`} />
+                        <span>No Intro Media</span>
                       </button>
-                    );
-                  })}
-                </div>
 
-                {introType !== 'none' && (
-                  <div className="space-y-4 pt-1">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold text-[#0A192F] mb-1">
-                          Introduction Title
-                        </label>
-                        <input
-                          type="text"
-                          value={introTitle}
-                          onChange={(e) => setIntroTitle(e.target.value)}
-                          placeholder="e.g. Course Welcome & Overview"
-                          className="w-full text-xs p-3 rounded-xl bg-white border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400 font-semibold"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold text-[#0A192F] mb-1">
-                          Brief Intro Summary (Optional)
-                        </label>
-                        <input
-                          type="text"
-                          value={introDescription}
-                          onChange={(e) => setIntroDescription(e.target.value)}
-                          placeholder="What learners will discover in this free preview..."
-                          className="w-full text-xs p-3 rounded-xl bg-white border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
-                        />
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModules((prev) => prev.map((m) => ({ ...m, isFreePreview: false })));
+                          setIntroType('video');
+                        }}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer border ${
+                          !freePreviewMod && introType === 'video'
+                            ? 'bg-[#0A192F] text-white border-[#0A192F] shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Video className={`w-3.5 h-3.5 ${!freePreviewMod && introType === 'video' ? 'text-amber-400' : 'text-slate-500'}`} />
+                        <span>Introduction Video (.mp4 / .webm)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModules((prev) => prev.map((m) => ({ ...m, isFreePreview: false })));
+                          setIntroType('document');
+                        }}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer border ${
+                          !freePreviewMod && introType === 'document'
+                            ? 'bg-[#0A192F] text-white border-[#0A192F] shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <FileText className={`w-3.5 h-3.5 ${!freePreviewMod && introType === 'document' ? 'text-amber-400' : 'text-slate-500'}`} />
+                        <span>Introduction Document (.doc / .docx / .pdf)</span>
+                      </button>
                     </div>
 
-                    {introType === 'video' ? (
-                      <div className="space-y-2">
-                        {introVideoError && (
-                          <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center space-x-2">
-                            <AlertCircle className="w-4 h-4 shrink-0" />
-                            <span>{introVideoError}</span>
+                    {freePreviewMod ? (
+                      <div className="p-4 rounded-xl bg-white border border-emerald-200 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center space-x-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span className="text-xs font-extrabold text-[#0A192F]">
+                              Public Intro linked to Module {freePreviewMod.moduleNumber}: {freePreviewMod.title}
+                            </span>
                           </div>
-                        )}
-                        {isUploadingIntroVideo ? (
-                          <div className="p-4 bg-white rounded-xl border border-amber-300 space-y-2">
-                            <div className="flex items-center justify-between text-xs font-bold text-amber-900">
-                              <span className="flex items-center space-x-2">
-                                <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
-                                <span>Uploading Introduction Video ({introVideoProgress}%)...</span>
-                              </span>
-                              <span className="font-mono">{introVideoProgress}%</span>
-                            </div>
-                            <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
-                              <div className="bg-amber-500 h-2 rounded-full transition-all" style={{ width: `${Math.max(5, introVideoProgress)}%` }} />
-                            </div>
-                          </div>
-                        ) : introVideoUrl ? (
-                          <div className="space-y-3">
-                            <div className="p-3 bg-white rounded-xl border border-emerald-200 flex items-center justify-between">
-                              <div className="flex items-center space-x-2.5 min-w-0">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span className="text-xs font-bold text-slate-800 truncate">
-                                  {introVideoFileName || 'Course Introduction Video Ready'}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={handleRemoveIntroVideo}
-                                className="text-xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer shrink-0 ml-2"
-                              >
-                                Remove Video
-                              </button>
-                            </div>
-                            <CourseIntroViewer
-                              course={{
-                                title: courseName,
-                                thumbnailUrl: courseThumbnailUrl,
-                                introType: 'video',
-                                introTitle,
-                                introDescription,
-                                introVideoUrl,
-                                introBunnyVideoId,
-                              }}
-                              compact
-                            />
-                          </div>
+                          <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            Synced with Module {freePreviewMod.moduleNumber}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-600 leading-relaxed">
+                          Module {freePreviewMod.moduleNumber} is already marked <strong className="text-emerald-800">Free Public Intro</strong> in the curriculum below. Its intro content is shown automatically on the Landing Page & Course Overview — no separate upload is needed here.
+                        </p>
+                        {previewVideoTopic ? (
+                          <CourseIntroViewer
+                            course={{
+                              id: courseId,
+                              title: courseName,
+                              thumbnailUrl: courseThumbnailUrl,
+                              introType: 'video',
+                              introTitle: freePreviewMod.title || previewVideoTopic.title,
+                              introDescription: freePreviewMod.description || previewVideoTopic.description,
+                              introVideoUrl: previewVideoTopic.videoUrl,
+                              introStreamUrl: previewVideoTopic.streamUrl,
+                              introBunnyVideoId: previewVideoTopic.bunnyVideoId,
+                            }}
+                            compact
+                          />
+                        ) : previewDocTopic ? (
+                          <CourseIntroViewer
+                            course={{
+                              id: courseId,
+                              title: courseName,
+                              introType: 'document',
+                              introTitle: freePreviewMod.title || previewDocTopic.title,
+                              introDescription: previewDocTopic.content || freePreviewMod.description || previewDocTopic.description,
+                              introDocumentUrl: previewDocTopic.pdfUrl,
+                              introDocumentName: previewDocTopic.pdfFileName,
+                            }}
+                            compact
+                          />
                         ) : (
-                          <label className="w-full p-5 bg-white border border-dashed border-slate-300 hover:border-amber-500 rounded-xl flex flex-col items-center justify-center cursor-pointer transition-colors space-y-1 text-center">
-                            <Upload className="w-6 h-6 text-amber-600" />
-                            <span className="text-xs font-bold text-slate-800">+ Upload Course Introduction Video (MP4, WEBM, MOV)</span>
-                            <span className="text-[10px] text-slate-400">Will be displayed publicly on the Landing Page for this course (up to 100MB)</span>
-                            <input type="file" accept="video/*" onChange={handleIntroVideoUpload} className="hidden" />
-                          </label>
+                          <p className="text-[11px] text-amber-700 font-semibold bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                            Add a Video or Document topic inside Module {freePreviewMod.moduleNumber} below to preview it publicly.
+                          </p>
                         )}
                       </div>
-                    ) : (
-                      <div className="space-y-2">
-                        {introDocError && (
-                          <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center space-x-2">
-                            <AlertCircle className="w-4 h-4 shrink-0" />
-                            <span>{introDocError}</span>
-                          </div>
-                        )}
-                        {isUploadingIntroDoc ? (
-                          <div className="p-4 bg-white rounded-xl border border-amber-300 space-y-2">
-                            <div className="flex items-center justify-between text-xs font-bold text-amber-900">
-                              <span className="flex items-center space-x-2">
-                                <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
-                                <span>Uploading Intro Document ({introDocProgress}%)...</span>
-                              </span>
-                              <span className="font-mono">{introDocProgress}%</span>
-                            </div>
-                            <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
-                              <div className="bg-amber-500 h-2 rounded-full transition-all" style={{ width: `${Math.max(5, introDocProgress)}%` }} />
-                            </div>
-                          </div>
-                        ) : introDocumentUrl ? (
-                          <div className="space-y-3">
-                            <div className="p-3 bg-white rounded-xl border border-emerald-200 flex items-center justify-between">
-                              <div className="flex items-center space-x-2.5 min-w-0">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                <span className="text-xs font-bold text-slate-800 truncate">
-                                  {introDocumentName || 'Introduction Document Ready'}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={handleRemoveIntroDoc}
-                                className="text-xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer shrink-0 ml-2"
-                              >
-                                Remove Document
-                              </button>
-                            </div>
-                            <CourseIntroViewer
-                              course={{
-                                title: courseName,
-                                introType: 'document',
-                                introTitle,
-                                introDescription,
-                                introDocumentUrl,
-                                introDocumentName,
-                                introDocumentMimeType,
-                                introDocumentHtml,
-                              }}
-                              compact
-                            />
-                          </div>
-                        ) : (
-                          <label className="w-full p-5 bg-white border border-dashed border-slate-300 hover:border-amber-500 rounded-xl flex flex-col items-center justify-center cursor-pointer transition-colors space-y-1 text-center">
-                            <Upload className="w-6 h-6 text-amber-600" />
-                            <span className="text-xs font-bold text-slate-800">+ Upload Course Introduction Document (.doc, .docx, .pdf)</span>
-                            <span className="text-[10px] text-slate-400">Word documents (.doc/.docx) or PDFs up to 50MB. Viewable publicly on Landing & Course Overview pages.</span>
+                    ) : introType !== 'none' ? (
+                      <div className="space-y-4 pt-1">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-bold text-[#0A192F] mb-1">
+                              Introduction Title
+                            </label>
                             <input
-                              type="file"
-                              accept=".doc,.docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
-                              onChange={handleIntroDocUpload}
-                              className="hidden"
+                              type="text"
+                              value={introTitle}
+                              onChange={(e) => setIntroTitle(e.target.value)}
+                              placeholder="e.g. Course Welcome & Overview"
+                              className="w-full text-xs p-3 rounded-xl bg-white border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400 font-semibold"
                             />
-                          </label>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold text-[#0A192F] mb-1">
+                              Brief Intro Summary (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={introDescription}
+                              onChange={(e) => setIntroDescription(e.target.value)}
+                              placeholder="What learners will discover in this free preview..."
+                              className="w-full text-xs p-3 rounded-xl bg-white border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                            />
+                          </div>
+                        </div>
+
+                        {introType === 'video' ? (
+                          <div className="space-y-2">
+                            {introVideoError && (
+                              <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center space-x-2">
+                                <AlertCircle className="w-4 h-4 shrink-0" />
+                                <span>{introVideoError}</span>
+                              </div>
+                            )}
+                            {isUploadingIntroVideo ? (
+                              <div className="p-4 bg-white rounded-xl border border-amber-300 space-y-2">
+                                <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                                  <span className="flex items-center space-x-2">
+                                    <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
+                                    <span>Uploading Introduction Video ({introVideoProgress}%)...</span>
+                                  </span>
+                                  <span className="font-mono">{introVideoProgress}%</span>
+                                </div>
+                                <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                                  <div className="bg-amber-500 h-2 rounded-full transition-all" style={{ width: `${Math.max(5, introVideoProgress)}%` }} />
+                                </div>
+                              </div>
+                            ) : introVideoUrl ? (
+                              <div className="space-y-3">
+                                <div className="p-3 bg-white rounded-xl border border-emerald-200 flex items-center justify-between">
+                                  <div className="flex items-center space-x-2.5 min-w-0">
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                    <span className="text-xs font-bold text-slate-800 truncate">
+                                      {introVideoFileName || 'Course Introduction Video Ready'}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={handleRemoveIntroVideo}
+                                    className="text-xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer shrink-0 ml-2"
+                                  >
+                                    Remove Video
+                                  </button>
+                                </div>
+                                <CourseIntroViewer
+                                  course={{
+                                    id: isEditing ? courseId : undefined,
+                                    title: courseName,
+                                    thumbnailUrl: courseThumbnailUrl,
+                                    introType: 'video',
+                                    introTitle,
+                                    introDescription,
+                                    introVideoUrl,
+                                    introStreamUrl,
+                                    introBunnyVideoId,
+                                  }}
+                                  compact
+                                />
+                              </div>
+                            ) : (
+                              <label className="w-full p-5 bg-white border border-dashed border-slate-300 hover:border-amber-500 rounded-xl flex flex-col items-center justify-center cursor-pointer transition-colors space-y-1 text-center">
+                                <Upload className="w-6 h-6 text-amber-600" />
+                                <span className="text-xs font-bold text-slate-800">+ Upload Course Introduction Video (MP4, WEBM, MOV)</span>
+                                <span className="text-[10px] text-slate-400">Will be displayed publicly on the Landing Page for this course (up to 100MB)</span>
+                                <input type="file" accept="video/*" onChange={handleIntroVideoUpload} className="hidden" />
+                              </label>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {introDocError && (
+                              <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center space-x-2">
+                                <AlertCircle className="w-4 h-4 shrink-0" />
+                                <span>{introDocError}</span>
+                              </div>
+                            )}
+                            {isUploadingIntroDoc ? (
+                              <div className="p-4 bg-white rounded-xl border border-amber-300 space-y-2">
+                                <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                                  <span className="flex items-center space-x-2">
+                                    <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
+                                    <span>Uploading Intro Document ({introDocProgress}%)...</span>
+                                  </span>
+                                  <span className="font-mono">{introDocProgress}%</span>
+                                </div>
+                                <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+                                  <div className="bg-amber-500 h-2 rounded-full transition-all" style={{ width: `${Math.max(5, introDocProgress)}%` }} />
+                                </div>
+                              </div>
+                            ) : introDocumentUrl ? (
+                              <div className="space-y-3">
+                                <div className="p-3 bg-white rounded-xl border border-emerald-200 flex items-center justify-between">
+                                  <div className="flex items-center space-x-2.5 min-w-0">
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                    <span className="text-xs font-bold text-slate-800 truncate">
+                                      {introDocumentName || 'Introduction Document Ready'}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={handleRemoveIntroDoc}
+                                    className="text-xs font-bold text-rose-600 hover:text-rose-700 cursor-pointer shrink-0 ml-2"
+                                  >
+                                    Remove Document
+                                  </button>
+                                </div>
+                                <CourseIntroViewer
+                                  course={{
+                                    title: courseName,
+                                    introType: 'document',
+                                    introTitle,
+                                    introDescription,
+                                    introDocumentUrl,
+                                    introDocumentName,
+                                    introDocumentMimeType,
+                                    introDocumentHtml,
+                                  }}
+                                  compact
+                                />
+                              </div>
+                            ) : (
+                              <label className="w-full p-5 bg-white border border-dashed border-slate-300 hover:border-amber-500 rounded-xl flex flex-col items-center justify-center cursor-pointer transition-colors space-y-1 text-center">
+                                <Upload className="w-6 h-6 text-amber-600" />
+                                <span className="text-xs font-bold text-slate-800">+ Upload Course Introduction Document (.doc, .docx, .pdf)</span>
+                                <span className="text-[10px] text-slate-400">Word documents (.doc/.docx) or PDFs up to 50MB. Viewable publicly on Landing & Course Overview pages.</span>
+                                <input
+                                  type="file"
+                                  accept=".doc,.docx,.pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"
+                                  onChange={handleIntroDocUpload}
+                                  className="hidden"
+                                />
+                              </label>
+                            )}
+                          </div>
                         )}
                       </div>
-                    )}
+                    ) : null}
                   </div>
-                )}
-              </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -2086,7 +2264,7 @@ export const AdminCourseForm: React.FC = () => {
                 </div>
               ) : (
                 modules.map((mod, modIdx) => {
-                  const paddedNum = mod.moduleNumber < 10 ? `0${mod.moduleNumber}` : `${mod.moduleNumber}`;
+                  const meta = getModuleDisplayMeta(modules, modIdx);
 
                   return (
                     <div
@@ -2097,8 +2275,14 @@ export const AdminCourseForm: React.FC = () => {
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100">
                         <div className="flex items-center space-x-3">
                           <div className="relative flex flex-col items-center shrink-0">
-                            <div className="w-8 h-8 rounded-xl bg-[#0A192F] text-amber-400 font-black text-xs flex items-center justify-center shrink-0 shadow-xs z-10">
-                              {paddedNum}
+                            <div
+                              className={`h-8 rounded-xl font-black flex items-center justify-center shrink-0 shadow-xs z-10 ${
+                                meta.isIntroModule
+                                  ? 'px-2.5 bg-emerald-700 text-white text-[10px] tracking-wider'
+                                  : 'w-8 bg-[#0A192F] text-amber-400 text-xs'
+                              }`}
+                            >
+                              {meta.badgeText}
                             </div>
                             {/* Subtle connector stem from badge bottom to header border */}
                             <div className="absolute top-8 bottom-[-13px] w-0 border-l-2 border-dotted border-amber-400/80 pointer-events-none" />
@@ -2106,7 +2290,7 @@ export const AdminCourseForm: React.FC = () => {
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
                               <h4 className="font-extrabold text-sm text-[#0A192F]">
-                                Module {mod.moduleNumber}: {mod.title}
+                                {meta.heading}
                               </h4>
                               {mod.isFreePreview && (
                                 <span className="text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">
@@ -2472,19 +2656,21 @@ export const AdminCourseForm: React.FC = () => {
                   />
                 </div>
 
-                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-start space-x-2.5">
-                  <input
-                    type="checkbox"
-                    id="moduleFreePreviewToggle"
-                    checked={moduleIsFreePreview}
-                    onChange={(e) => setModuleIsFreePreview(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
-                  />
-                  <label htmlFor="moduleFreePreviewToggle" className="text-xs text-slate-700 cursor-pointer leading-snug">
-                    <span className="font-extrabold text-[#0A192F] block">Mark as Free Public Introduction Module</span>
-                    <span className="text-[11px] text-slate-500">Keep checked if this module itself serves as the free public introduction for the course.</span>
-                  </label>
-                </div>
+                {moduleIsFreePreview && (
+                  <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-start space-x-2.5">
+                    <input
+                      type="checkbox"
+                      id="moduleFreePreviewToggle"
+                      checked={moduleIsFreePreview}
+                      onChange={(e) => setModuleIsFreePreview(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 text-emerald-600 rounded border-slate-300 focus:ring-emerald-500 cursor-pointer"
+                    />
+                    <label htmlFor="moduleFreePreviewToggle" className="text-xs text-slate-700 cursor-pointer leading-snug">
+                      <span className="font-extrabold text-[#0A192F] block">Legacy Free Public Intro Module</span>
+                      <span className="text-[11px] text-slate-500">Uncheck to convert this to a paid curriculum module and configure Introductory Content in the Course Introductory Content section above.</span>
+                    </label>
+                  </div>
+                )}
 
                 <div className="pt-2 flex justify-end space-x-2">
                   <button
@@ -2906,27 +3092,15 @@ export const AdminCourseForm: React.FC = () => {
                                   </div>
                                 </div>
                               ) : (
-                                /* Live Player / Embed Iframe */
-                                isEmbedVideoUrl(topicVideoUrl) ? (
-                                  <iframe
-                                    src={`${topicVideoUrl}${topicVideoUrl.includes('?') ? '&' : '?'}autoplay=${isPreviewPlaying ? 'true' : 'false'}`}
-                                    loading="lazy"
-                                    className="w-full h-full border-0"
-                                    allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
-                                    allowFullScreen
-                                  />
-                                ) : (
-                                  <video
-                                    src={topicVideoUrl}
-                                    controls
-                                    autoPlay={isPreviewPlaying}
-                                    poster={thumbnailLocalPreview || topicThumbnail || undefined}
-                                    preload="metadata"
-                                    className="w-full h-full object-contain bg-black"
-                                  >
-                                    Your browser does not support HTML5 video playback.
-                                  </video>
-                                )
+                                /* Live HLS / MP4 / Embed Video Player */
+                                <BunnyVideoPlayer
+                                  streamUrl={topicStreamUrl}
+                                  embedUrl={topicVideoUrl}
+                                  bunnyVideoId={extractBunnyVideoId(topicVideoUrl, topicBunnyVideoId) || undefined}
+                                  poster={thumbnailLocalPreview || topicThumbnail || undefined}
+                                  title={topicTitle || 'Topic Video Preview'}
+                                  autoPlay={isPreviewPlaying}
+                                />
                               )}
                             </>
                           ) : (
@@ -3669,20 +3843,9 @@ export const AdminCourseForm: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsPublishedOnLanding(false);
-                    executeSaveCourse(false);
-                  }}
-                  disabled={isSaving}
-                  className="py-3 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-all cursor-pointer"
-                >
-                  Save Internal Only
-                </button>
-                <button
-                  type="button"
                   onClick={() => setShowPublishConfirmModal(false)}
                   disabled={isSaving}
-                  className="py-3 px-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 font-bold text-xs rounded-xl transition-all cursor-pointer"
+                  className="py-3 px-4 bg-white border border-slate-200 hover:bg-slate-50 text-slate-600 font-bold text-xs rounded-xl transition-all cursor-pointer"
                 >
                   Cancel
                 </button>

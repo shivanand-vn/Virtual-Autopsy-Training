@@ -56,14 +56,22 @@ export const AdminCoursesPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [togglingLandingId, setTogglingLandingId] = useState<string | null>(null);
+  const [landingError, setLandingError] = useState<string | null>(null);
 
   const togglePublishLanding = async (course: any) => {
+    if (togglingLandingId) return;
+    setTogglingLandingId(course.id);
+    setLandingError(null);
     try {
       const nextVal = !course.isPublishedOnLanding;
       await updateCourse(course.id, { isPublishedOnLanding: nextVal }, true);
       await refreshCourses();
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to toggle landing page visibility:', err);
+      setLandingError(err?.data?.message || err?.message || 'Failed to update landing page visibility.');
+    } finally {
+      setTogglingLandingId(null);
     }
   };
 
@@ -157,6 +165,14 @@ export const AdminCoursesPage: React.FC = () => {
           />
         </div>
 
+        {/* Error Banner */}
+        {landingError && (
+          <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-between">
+            <span>{landingError}</span>
+            <button type="button" onClick={() => setLandingError(null)} className="px-2 py-0.5 cursor-pointer">✕</button>
+          </div>
+        )}
+
         {/* Courses Table / List */}
         <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
@@ -228,15 +244,28 @@ export const AdminCoursesPage: React.FC = () => {
                         <td className="py-4 px-4 text-center">
                           <button
                             onClick={() => togglePublishLanding(c)}
-                            className={`inline-flex items-center space-x-1 text-[10px] font-bold px-2.5 py-1 rounded-full cursor-pointer transition-all ${
+                            disabled={togglingLandingId === c.id}
+                            className={`inline-flex items-center space-x-1 text-[10px] font-bold px-2.5 py-1 rounded-full cursor-pointer transition-all disabled:opacity-50 ${
                               c.isPublishedOnLanding
                                 ? 'bg-amber-100 text-amber-900 border border-amber-300 hover:bg-amber-200 shadow-2xs'
+                                : c.status === 'published'
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
                                 : 'bg-slate-100 text-slate-500 border border-slate-200 hover:bg-slate-200'
                             }`}
-                            title="Click to toggle Landing Page publication"
+                            title={
+                              c.isPublishedOnLanding
+                                ? 'Visible on Landing Page (click to hide)'
+                                : 'Hidden from Landing Page (click to make live)'
+                            }
                           >
                             <Globe className="w-3 h-3" />
-                            <span>{c.isPublishedOnLanding ? 'Live on Landing' : 'Hidden'}</span>
+                            <span>
+                              {togglingLandingId === c.id
+                                ? 'Updating...'
+                                : c.isPublishedOnLanding
+                                ? 'Live on Landing'
+                                : 'Hidden on Landing'}
+                            </span>
                           </button>
                         </td>
 

@@ -98,15 +98,20 @@ const sanitizeCoursesForStorage = (courseList: Course[]): Course[] => {
   }));
 };
 
-const PUBLIC_COURSES_CACHE_KEY = 'vat_public_courses_cache_v1';
+const PUBLIC_COURSES_CACHE_KEY = 'vat_public_courses_cache_v3';
 
 export const getInitialPublicCourses = (): Course[] => {
   try {
+    // Purge legacy public course caches from before public intro & HLS streaming updates
+    localStorage.removeItem('vat_public_courses_cache_v1');
+    localStorage.removeItem('vat_public_courses_cache_v2');
     const cached = localStorage.getItem(PUBLIC_COURSES_CACHE_KEY);
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        return parsed.filter(
+          (c) => c && c.id && c.status === 'published' && c.isPublishedOnLanding !== false
+        );
       }
     }
   } catch (e) {
@@ -128,13 +133,10 @@ const getInitialCourses = (): Course[] => {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        const defaultCourse = INITIAL_COURSES[0];
         const sanitized = sanitizeCoursesForStorage(parsed);
         return sanitized.map((course: Course) => ({
           ...course,
-          modules: (course.modules || []).map((mod: CourseModule) => {
-            const fallbackMod = defaultCourse?.modules?.find((dm) => dm.id === mod.id);
-            return {
+          modules: (course.modules || []).map((mod: CourseModule) => ({
               ...mod,
               assignment: mod.assignment,
               test: mod.test,
@@ -145,8 +147,7 @@ const getInitialCourses = (): Course[] => {
                   ...t,
                   contentType: (t.contentType === 'video' ? 'video' : (t.contentType === 'assignment' ? 'assignment' : 'theory')) as ContentType
                 }))
-            };
-          })
+            })),
         }));
       }
     }
@@ -178,6 +179,7 @@ export const mapBackendCourseToFrontend = (bCourse: any): Course => {
     isPublishedOnLanding: bCourse.isPublishedOnLanding !== undefined ? Boolean(bCourse.isPublishedOnLanding) : true,
     order: bCourse.order !== undefined ? Number(bCourse.order) : 1,
     isEnrolled: bCourse.isEnrolled !== undefined ? Boolean(bCourse.isEnrolled) : undefined,
+    introSource: bCourse.introSource,
     introType: (
       bCourse.introType?.toLowerCase() === 'video'
         ? 'video'
@@ -188,6 +190,7 @@ export const mapBackendCourseToFrontend = (bCourse: any): Course => {
     introTitle: bCourse.introTitle || '',
     introDescription: bCourse.introDescription || '',
     introVideoUrl: bCourse.introVideoUrl || '',
+    introStreamUrl: bCourse.introStreamUrl || '',
     introBunnyVideoId: bCourse.introBunnyVideoId || '',
     introDocumentUrl: bCourse.introDocumentUrl || '',
     introDocumentName: bCourse.introDocumentName || '',
@@ -250,6 +253,7 @@ export const mapBackendCourseToFrontend = (bCourse: any): Course => {
             videoUrl: topIsLocked
               ? ''
               : (r.videoUrl || (r.bunnyVideoId?.startsWith('pmct-') ? '/autopsy.mp4' : (r.bunnyVideoId ? `https://iframe.mediadelivery.net/embed/820490/${r.bunnyVideoId}` : ((r.type === 'VIDEO_STREAM' || r.contentType === 'video') ? '/autopsy.mp4' : '')))),
+            streamUrl: topIsLocked ? '' : (r.streamUrl || ''),
             bunnyVideoId: topIsLocked ? '' : (r.bunnyVideoId || (r.videoUrl?.match(/embed\/\d+\/([a-zA-Z0-9-]+)/)?.[1])),
             thumbnail: r.thumbnail || ((r.type === 'VIDEO_STREAM' || r.contentType === 'video') ? '/autop.png' : ''),
             requiredWatchPercentage: 99,
@@ -409,6 +413,8 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         try {
           if (mappedPub.length > 0) {
             localStorage.setItem(PUBLIC_COURSES_CACHE_KEY, JSON.stringify(mappedPub));
+          } else {
+            localStorage.removeItem(PUBLIC_COURSES_CACHE_KEY);
           }
         } catch {}
         if (!token) {
@@ -429,9 +435,7 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       const res = await api.get('/courses');
       if (res && res.data && Array.isArray(res.data)) {
         const mapped = res.data.map(mapBackendCourseToFrontend);
-        if (mapped.length > 0) {
-          setCourses(mapped);
-        }
+        setCourses(mapped);
       }
 
       // 3. Fetch student's purchased/enrolled courses
@@ -495,6 +499,9 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       setAssignmentSubmissions([]);
       setCompletedTopicIds({});
       setAssessmentResults({});
+      try {
+        localStorage.removeItem(LOCAL_STORAGE_KEY);
+      } catch {}
     };
 
     window.addEventListener('auth-login', handleAuthLogin);
@@ -661,26 +668,19 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         modules: createdModules,
       };
 
-      setCourses((prev) => [...prev, createdCourse]);
+      const nextCourses = [...courses, createdCourse];
+      setCourses(nextCourses);
+      if (createdCourse.status === 'published' && createdCourse.isPublishedOnLanding !== false) {
+        const nextPub = [...publicCourses.filter((c) => c.id !== createdCourse.id), createdCourse];
+        setPublicCourses(nextPub);
+        try {
+          localStorage.setItem(PUBLIC_COURSES_CACHE_KEY, JSON.stringify(nextPub));
+        } catch {}
+      }
       return createdCourse;
     } catch (err: any) {
-      console.warn('API addCourse failed, falling back to local state:', err);
-      const newId = `crs-${Date.now().toString().slice(-4)}`;
-      createdCourse = {
-        id: newId,
-        name: courseData.name,
-        title: courseData.name,
-        shortDescription: courseData.shortDescription || '',
-        description: courseData.description,
-        duration: courseData.duration || '16 Weeks',
-        thumbnail: courseData.thumbnail || '',
-        thumbnailUrl: courseData.thumbnailUrl || '',
-        status: courseData.status || 'published',
-        createdAt: new Date().toISOString().split('T')[0],
-        modules: courseData.modules || [],
-      };
-      setCourses((prev) => [...prev, createdCourse]);
-      return createdCourse;
+      console.error('API addCourse failed:', err);
+      throw err;
     }
   };
 
@@ -717,16 +717,22 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       try {
         await api.put(`/courses/${courseId}`, payload);
       } catch (e: any) {
-        console.warn('API updateCourse failed or course is client-only:', e);
-        if (e?.response && e.response.status >= 400) {
-          throw e;
-        }
+        console.error('API updateCourse failed:', e);
+        throw e;
       }
     }
 
-    setCourses((prev) =>
-      prev.map((c) => (c.id === courseId ? { ...c, ...updatedData } : c))
-    );
+    const nextCourses = courses.map((c) => (c.id === courseId ? { ...c, ...updatedData } : c));
+    const nextPub = nextCourses.filter((c) => c.status === 'published' && c.isPublishedOnLanding !== false);
+    setCourses(nextCourses);
+    setPublicCourses(nextPub);
+    try {
+      if (nextPub.length > 0) {
+        localStorage.setItem(PUBLIC_COURSES_CACHE_KEY, JSON.stringify(nextPub));
+      } else {
+        localStorage.removeItem(PUBLIC_COURSES_CACHE_KEY);
+      }
+    } catch {}
   };
 
   // DELETE COURSE
@@ -734,9 +740,20 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     try {
       await api.delete(`/courses/${courseId}`);
     } catch (e) {
-      console.warn('API deleteCourse failed or course is client-only:', e);
+      console.error('API deleteCourse failed:', e);
+      throw e;
     }
-    setCourses((prev) => prev.filter((c) => c.id !== courseId));
+    const nextCourses = courses.filter((c) => c.id !== courseId);
+    const nextPub = publicCourses.filter((c) => c.id !== courseId);
+    setCourses(nextCourses);
+    setPublicCourses(nextPub);
+    try {
+      if (nextPub.length > 0) {
+        localStorage.setItem(PUBLIC_COURSES_CACHE_KEY, JSON.stringify(nextPub));
+      } else {
+        localStorage.removeItem(PUBLIC_COURSES_CACHE_KEY);
+      }
+    } catch {}
   };
 
   // MODULE OPERATIONS

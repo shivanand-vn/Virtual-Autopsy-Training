@@ -1,22 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, ReactNode } from 'react';
 import type { RegistrationFormData } from '../types/auth';
 import { api, sanitizeErrorMessage } from '../lib/api';
-
-export interface CardData {
-  cardholderName: string;
-  cardNumber: string;
-  expiryDate: string;
-  cvc: string;
-}
-
-export interface PaymentData {
-  confirmedEmail: string;
-  cardData: CardData;
-  paymentStatus: 'idle' | 'processing' | 'success' | 'failed';
-  transactionId: string;
-  amount: string;
-  error: string | null;
-}
 
 export interface DemoCredential {
   email: string;
@@ -30,21 +14,21 @@ export interface SelectedCourseInfo {
   currency?: string;
 }
 
+export interface RegistrationCompletionResult {
+  ok: boolean;
+  error?: string;
+  credentials?: DemoCredential;
+}
+
 interface RegistrationFlowContextType {
-  step: 1 | 2 | 3;
-  setStep: (step: 1 | 2 | 3) => void;
+  step: 1 | 2;
+  setStep: (step: 1 | 2) => void;
   registrationData: RegistrationFormData;
   updateRegistrationData: (data: Partial<RegistrationFormData>) => void;
-  paymentData: PaymentData;
-  updatePaymentData: (data: Partial<PaymentData>) => void;
-  selectedCourse: SelectedCourseInfo | null;
-  setSelectedCourse: (course: SelectedCourseInfo | null) => void;
-  selectedCourses: SelectedCourseInfo[];
-  setSelectedCourses: (courses: SelectedCourseInfo[]) => void;
   demoCredential: DemoCredential | null;
+  isCompletingRegistration: boolean;
   saveStep1AndContinue: (data: RegistrationFormData) => void;
-  saveStep2AndContinue: (courses: SelectedCourseInfo[]) => void;
-  processPayment: (confirmEmail?: string, cardData?: Partial<CardData>) => Promise<boolean>;
+  completeRegistrationWithOtp: (confirmedEmail: string) => Promise<RegistrationCompletionResult>;
   resetFlow: () => void;
 }
 
@@ -72,27 +56,11 @@ export const normalizeCourseFee = (rawFee: any): number => {
   return parsed;
 };
 
-const initialPaymentData: PaymentData = {
-  confirmedEmail: '',
-  cardData: {
-    cardholderName: '',
-    cardNumber: '4242 4242 4242 4242',
-    expiryDate: '12/28',
-    cvc: '123',
-  },
-  paymentStatus: 'idle',
-  transactionId: '',
-  amount: '£0.00',
-  error: null,
-};
-
 const RegistrationFlowContext = createContext<RegistrationFlowContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_REG_KEY = 'virtual_autopsy_registration_email';
 const SESSION_STORAGE_DRAFT_KEY = 'vat_registration_draft';
 const SESSION_STORAGE_CV_KEY = 'vat_registration_cv_b64';
-const SESSION_STORAGE_COURSE_KEY = 'vat_selected_course';
-const SESSION_STORAGE_COURSES_KEY = 'vat_selected_courses';
 const SESSION_STORAGE_STEP_KEY = 'vat_registration_step';
 
 function dataUrlToFile(dataUrl: string, filename: string): File | null {
@@ -113,11 +81,11 @@ function dataUrlToFile(dataUrl: string, filename: string): File | null {
 }
 
 export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [step, setStepState] = useState<1 | 2 | 3>(() => {
+  const [step, setStepState] = useState<1 | 2>(() => {
     try {
       const savedStep = sessionStorage.getItem(SESSION_STORAGE_STEP_KEY);
-      if (savedStep === '2' || savedStep === '3') {
-        return Number(savedStep) as 2 | 3;
+      if (savedStep === '2') {
+        return 2;
       }
     } catch (e) {
       console.error(e);
@@ -125,7 +93,7 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
     return 1;
   });
 
-  const setStep = (newStep: 1 | 2 | 3) => {
+  const setStep = (newStep: 1 | 2) => {
     setStepState(newStep);
     try {
       sessionStorage.setItem(SESSION_STORAGE_STEP_KEY, String(newStep));
@@ -133,6 +101,7 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
       console.error(e);
     }
   };
+
   const [registrationData, setRegistrationData] = useState<RegistrationFormData>(() => {
     let base = { ...initialRegistrationData };
     try {
@@ -159,76 +128,8 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
     return base;
   });
 
-  const [selectedCourses, setSelectedCoursesState] = useState<SelectedCourseInfo[]>(() => {
-    try {
-      const savedList = sessionStorage.getItem(SESSION_STORAGE_COURSES_KEY);
-      if (savedList) {
-        const parsed = JSON.parse(savedList);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((c) => ({
-            ...c,
-            fee: normalizeCourseFee(c.fee),
-          }));
-        }
-      }
-    } catch (e) {
-      console.error('Failed restoring selected courses:', e);
-    }
-    return [];
-  });
-
-  const selectedCourse = selectedCourses[0] || null;
-
-  const [paymentData, setPaymentData] = useState<PaymentData>(() => {
-    try {
-      const savedList = sessionStorage.getItem(SESSION_STORAGE_COURSES_KEY);
-      if (savedList) {
-        const parsed = JSON.parse(savedList);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const total = parsed.reduce((sum: number, c: any) => sum + (normalizeCourseFee(c.fee) || 0), 0);
-          const symbol = parsed[0]?.currency === 'USD' ? '$' : parsed[0]?.currency === 'EUR' ? '€' : '£';
-          return {
-            ...initialPaymentData,
-            amount: `${symbol}${total.toFixed(2)}`,
-          };
-        }
-      }
-    } catch {}
-    return initialPaymentData;
-  });
   const [demoCredential, setDemoCredential] = useState<DemoCredential | null>(null);
-
-  const setSelectedCourses = (courses: SelectedCourseInfo[]) => {
-    const normalized = courses.map((c) => ({
-      ...c,
-      fee: normalizeCourseFee(c.fee),
-    }));
-    setSelectedCoursesState(normalized);
-    try {
-      sessionStorage.setItem(SESSION_STORAGE_COURSES_KEY, JSON.stringify(normalized));
-      if (normalized.length > 0) {
-        sessionStorage.setItem(SESSION_STORAGE_COURSE_KEY, JSON.stringify(normalized[0]));
-      } else {
-        sessionStorage.removeItem(SESSION_STORAGE_COURSE_KEY);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-    const total = normalized.reduce((sum, c) => sum + (normalizeCourseFee(c.fee) || 0), 0);
-    const sym = normalized[0]?.currency === 'USD' ? '$' : normalized[0]?.currency === 'EUR' ? '€' : '£';
-    setPaymentData((prev) => ({
-      ...prev,
-      amount: `${sym}${total.toFixed(2)}`,
-    }));
-  };
-
-  const setSelectedCourse = (course: SelectedCourseInfo | null) => {
-    if (course) {
-      setSelectedCourses([course]);
-    } else {
-      setSelectedCourses([]);
-    }
-  };
+  const [isCompletingRegistration, setIsCompletingRegistration] = useState(false);
 
   const updateRegistrationData = (data: Partial<RegistrationFormData>) => {
     setRegistrationData((prev) => {
@@ -250,12 +151,9 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
     });
   };
 
-  const updatePaymentData = (data: Partial<PaymentData>) => {
-    setPaymentData((prev) => ({ ...prev, ...data }));
-  };
-
   const saveStep1AndContinue = (data: RegistrationFormData) => {
     setRegistrationData(data);
+    setDemoCredential(null);
     try {
       if (data.email) {
         localStorage.setItem(LOCAL_STORAGE_REG_KEY, data.email.trim());
@@ -283,33 +181,20 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
     setStep(2);
   };
 
-  const saveStep2AndContinue = (courses: SelectedCourseInfo[]) => {
-    setSelectedCourses(courses);
-    setStep(3);
-  };
-
-  const processPayment = async (confirmEmail?: string, cardData?: Partial<CardData>): Promise<boolean> => {
+  const completeRegistrationWithOtp = async (confirmedEmail: string): Promise<RegistrationCompletionResult> => {
     const regEmail = (registrationData.email || localStorage.getItem(LOCAL_STORAGE_REG_KEY) || '').trim();
-    const enteredEmail = (confirmEmail || '').trim();
+    const enteredEmail = (confirmedEmail || '').trim();
 
     if (regEmail && enteredEmail && regEmail.toLowerCase() !== enteredEmail.toLowerCase()) {
-      setPaymentData((prev) => ({
-        ...prev,
-        error: 'Please use the same emailID used in registration',
-        paymentStatus: 'failed',
-      }));
-      return false;
+      return { ok: false, error: 'Please use the same email address entered in Personal Details.' };
     }
 
-    const finalEmail = enteredEmail || regEmail || 'doctor@virtualautopsy.edu';
+    const finalEmail = enteredEmail || regEmail;
+    if (!finalEmail) {
+      return { ok: false, error: 'A verified email address is required.' };
+    }
 
-    setPaymentData((prev) => ({
-      ...prev,
-      paymentStatus: 'processing',
-      confirmedEmail: finalEmail,
-      error: null,
-    }));
-
+    setIsCompletingRegistration(true);
     try {
       const formData = new FormData();
       formData.append('fullName', registrationData.fullName.trim() || 'Medical Candidate');
@@ -323,29 +208,13 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
       formData.append('professionalRole', registrationData.professionalRole || 'Forensic Pathology Fellow');
       formData.append('organization', registrationData.organization || 'Medical Institution');
       formData.append('marketingConsent', String(registrationData.marketingConsent || false));
-      if (selectedCourses.length > 0) {
-        formData.append('courseIds', JSON.stringify(selectedCourses.map((c) => c.id)));
-        formData.append('courseId', selectedCourses[0].id);
-      } else if (selectedCourse?.id) {
-        formData.append('courseId', selectedCourse.id);
-      }
-      const totalAmount = selectedCourses.reduce((sum, c) => sum + (Number(c.fee) || 0), 0);
-      const sym = selectedCourses[0]?.currency === 'USD' ? '$' : selectedCourses[0]?.currency === 'EUR' ? '€' : '£';
-      const formattedTotal = `${sym}${totalAmount.toFixed(2)}`;
-      const allTitles = selectedCourses.map((c) => c.title).join(', ');
-
-      formData.append('amount', paymentData.amount || formattedTotal || (selectedCourse ? `£${selectedCourse.fee.toFixed(2)}` : '£750.00'));
-      formData.append('currency', selectedCourses[0]?.currency || selectedCourse?.currency || 'GBP');
-      formData.append('tier', allTitles ? `${allTitles} (${paymentData.amount || formattedTotal})` : (selectedCourse?.title ? `${selectedCourse.title} Enrollment` : 'Virtual Autopsy Online Fellowship (£750)'));
-      formData.append('cardholderName', cardData?.cardholderName || registrationData.fullName || 'Cardholder');
-      formData.append('cardLast4', (cardData?.cardNumber || '4242').replace(/\s/g, '').slice(-4) || '4242');
 
       if (registrationData.cvFile) {
         formData.append('cvFile', registrationData.cvFile);
       }
 
-      const response = await api.post('/payments/complete-registration', formData);
-      const { credentials, payment } = response.data;
+      const response = await api.post('/auth/complete-registration', formData);
+      const { credentials } = response.data;
 
       if (credentials?.email) {
         try {
@@ -355,33 +224,17 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
         }
       }
 
-      setDemoCredential({
+      const creds: DemoCredential = {
         email: credentials.email,
         temporaryPassword: credentials.temporaryPassword,
-      });
-
-      setPaymentData((prev) => ({
-        ...prev,
-        confirmedEmail: credentials.email,
-        paymentStatus: 'success',
-        transactionId: payment.transactionRef,
-        error: null,
-        cardData: {
-          ...prev.cardData,
-          ...cardData,
-        },
-      }));
-
-      return true;
+      };
+      setDemoCredential(creds);
+      return { ok: true, credentials: creds };
     } catch (err: any) {
-      console.error('Registration payment error:', err);
-      const errMsg = sanitizeErrorMessage(err?.message, 'Payment processing failed. Please check your details and try again.');
-      setPaymentData((prev) => ({
-        ...prev,
-        paymentStatus: 'failed',
-        error: errMsg,
-      }));
-      return false;
+      const errMsg = sanitizeErrorMessage(err?.message, 'Registration failed. Please verify your email and try again.');
+      return { ok: false, error: errMsg };
+    } finally {
+      setIsCompletingRegistration(false);
     }
   };
 
@@ -391,15 +244,13 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
       localStorage.removeItem(LOCAL_STORAGE_REG_KEY);
       sessionStorage.removeItem(SESSION_STORAGE_DRAFT_KEY);
       sessionStorage.removeItem(SESSION_STORAGE_CV_KEY);
-      sessionStorage.removeItem(SESSION_STORAGE_COURSE_KEY);
-      sessionStorage.removeItem(SESSION_STORAGE_COURSES_KEY);
+      sessionStorage.removeItem('vat_selected_course');
+      sessionStorage.removeItem('vat_selected_courses');
       sessionStorage.removeItem(SESSION_STORAGE_STEP_KEY);
     } catch (e) {
       console.error(e);
     }
-    setSelectedCoursesState([]);
     setRegistrationData(initialRegistrationData);
-    setPaymentData(initialPaymentData);
     setDemoCredential(null);
   };
 
@@ -410,16 +261,10 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
         setStep,
         registrationData,
         updateRegistrationData,
-        paymentData,
-        updatePaymentData,
-        selectedCourse,
-        setSelectedCourse,
-        selectedCourses,
-        setSelectedCourses,
         demoCredential,
+        isCompletingRegistration,
         saveStep1AndContinue,
-        saveStep2AndContinue,
-        processPayment,
+        completeRegistrationWithOtp,
         resetFlow,
       }}
     >

@@ -182,7 +182,7 @@ async function request<T = any>(
     clearTimeout(timeoutId);
     const isTimeout = error?.name === 'AbortError';
     const fallbackMsg = isTimeout
-      ? 'The request took too long to complete. The server may be warming up, please try again shortly.'
+      ? 'The request took too long to complete. Please try again shortly.'
       : 'Unable to continue at the moment. Please check your internet connection and try again.';
     const err = new Error(fallbackMsg) as Error & { status: number; data: any; isNetworkError: boolean; isTimeout?: boolean };
     err.status = isTimeout ? 504 : 0;

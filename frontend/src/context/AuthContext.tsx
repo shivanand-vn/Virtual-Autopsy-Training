@@ -10,6 +10,7 @@ export interface User {
   avatar?: string;
   title?: string;
   organization?: string;
+  mustChangePassword?: boolean;
   isTemporaryPassword?: boolean;
 }
 
@@ -30,6 +31,7 @@ interface AuthContextType {
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   updateUser: (updatedFields: Partial<User>) => void;
+  completeInitialPasswordChange: (newToken: string, updatedFields?: Partial<User>) => void;
   uploadAvatar: (file: File) => Promise<string>;
   removeAvatar: () => Promise<void>;
   updateProfile: (profileData: { fullName?: string; organization?: string; title?: string }) => Promise<User>;
@@ -51,8 +53,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const isAdmin = user?.role === 'ADMIN';
   const isStudent = user?.role === 'STUDENT';
 
-  const checkIsTempPassword = (userEmail: string, isTempProp?: boolean): boolean => {
-    if (isTempProp) return true;
+  const checkIsTempPassword = (userEmail: string, isTempProp?: boolean, mustChangeProp?: boolean): boolean => {
+    if (mustChangeProp === false && isTempProp === false) return false;
+    if (mustChangeProp || isTempProp) return true;
     if (!userEmail) return false;
     const cleanEmail = userEmail.trim().toLowerCase();
     return localStorage.getItem(`vat_temp_pwd_${cleanEmail}`) === 'true';
@@ -70,9 +73,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const res = await api.get('/auth/me');
       if (res.data?.user) {
         const fetchedUser = res.data.user;
-        const isTemp = checkIsTempPassword(fetchedUser.email, fetchedUser.isTemporaryPassword);
+        const isTemp = checkIsTempPassword(fetchedUser.email, fetchedUser.isTemporaryPassword, fetchedUser.mustChangePassword);
         const updatedUser: User = {
           ...fetchedUser,
+          mustChangePassword: isTemp,
           isTemporaryPassword: isTemp,
         };
         setUser(updatedUser);
@@ -127,9 +131,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const res = await api.post('/auth/login', { email, password });
       const { user: loggedInUser, token: authToken } = res.data;
 
-      const isTemp = checkIsTempPassword(loggedInUser?.email || email, loggedInUser?.isTemporaryPassword);
+      const isTemp = checkIsTempPassword(loggedInUser?.email || email, loggedInUser?.isTemporaryPassword, loggedInUser?.mustChangePassword);
       const updatedUser: User = {
         ...loggedInUser,
+        mustChangePassword: isTemp,
         isTemporaryPassword: isTemp,
       };
 
@@ -153,6 +158,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = async () => {
+    const loggedOutUserId = user?.id;
     setAuthOverlay({
       show: true,
       mode: 'orbit',
@@ -164,6 +170,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     } catch (e) {
       console.warn('Logout API error:', e);
     } finally {
+      if (loggedOutUserId) {
+        localStorage.removeItem(`vat_pwd_remind_at_${loggedOutUserId}`);
+      }
       clearAuthToken();
       setUser(null);
       setToken(null);
@@ -184,6 +193,30 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (!prev) return null;
       const merged = { ...prev, ...updatedFields };
       setStoredUser(merged);
+      return merged;
+    });
+  };
+
+  const completeInitialPasswordChange = (newToken: string, updatedFields?: Partial<User>) => {
+    setToken(newToken);
+    setAuthToken(newToken);
+    setUser((prev) => {
+      if (!prev) return null;
+      const merged: User = {
+        ...prev,
+        ...updatedFields,
+        mustChangePassword: false,
+        isTemporaryPassword: false,
+      };
+      setStoredUser(merged);
+      try {
+        const cleanEmail = merged.email.toLowerCase().trim();
+        localStorage.removeItem(`vat_temp_pwd_${cleanEmail}`);
+        localStorage.removeItem(`vat_pwd_remind_at_${merged.id}`);
+        sessionStorage.removeItem(`vat_security_notice_dismissed_${cleanEmail}`);
+      } catch {
+        // Ignore storage cleanup error
+      }
       return merged;
     });
   };
@@ -233,6 +266,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         logout,
         refreshUser,
         updateUser,
+        completeInitialPasswordChange,
         uploadAvatar,
         removeAvatar,
         updateProfile,

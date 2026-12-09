@@ -17,6 +17,7 @@ export interface CourseContextType {
   myCourses: Course[];
   availableCourses: Course[];
   publicCourses: Course[];
+  hasEnrolledCourses: boolean;
   activeCourse: Course;
   activeCourseId: string;
   setActiveCourseId: (courseId: string) => void;
@@ -98,13 +99,14 @@ const sanitizeCoursesForStorage = (courseList: Course[]): Course[] => {
   }));
 };
 
-const PUBLIC_COURSES_CACHE_KEY = 'vat_public_courses_cache_v3';
+const PUBLIC_COURSES_CACHE_KEY = 'vat_public_courses_cache_v4';
 
 export const getInitialPublicCourses = (): Course[] => {
   try {
-    // Purge legacy public course caches from before public intro & HLS streaming updates
+    // Purge legacy public course caches from before public intro separation
     localStorage.removeItem('vat_public_courses_cache_v1');
     localStorage.removeItem('vat_public_courses_cache_v2');
+    localStorage.removeItem('vat_public_courses_cache_v3');
     const cached = localStorage.getItem(PUBLIC_COURSES_CACHE_KEY);
     if (cached) {
       const parsed = JSON.parse(cached);
@@ -431,33 +433,23 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         return;
       }
 
-      // 2. Fetch authenticated course catalog
-      const res = await api.get('/courses');
-      if (res && res.data && Array.isArray(res.data)) {
-        const mapped = res.data.map(mapBackendCourseToFrontend);
-        setCourses(mapped);
+      // 2–4. Fetch catalog, enrolled courses, available courses, and submissions in parallel
+      const [allResult, myResult, availResult] = await Promise.allSettled([
+        api.get('/courses'),
+        api.get('/courses/my-courses'),
+        api.get('/courses/available'),
+      ]);
+
+      if (allResult.status === 'fulfilled' && allResult.value?.data && Array.isArray(allResult.value.data)) {
+        setCourses(allResult.value.data.map(mapBackendCourseToFrontend));
       }
 
-      // 3. Fetch student's purchased/enrolled courses
-      try {
-        const myRes = await api.get('/courses/my-courses');
-        if (myRes && myRes.data && Array.isArray(myRes.data)) {
-          const mappedMy = myRes.data.map(mapBackendCourseToFrontend);
-          setMyCourses(mappedMy);
-        }
-      } catch (myErr) {
-        // Ignore for admin roles
+      if (myResult.status === 'fulfilled' && myResult.value?.data && Array.isArray(myResult.value.data)) {
+        setMyCourses(myResult.value.data.map(mapBackendCourseToFrontend));
       }
 
-      // 4. Fetch public courses available for purchase
-      try {
-        const availRes = await api.get('/courses/available');
-        if (availRes && availRes.data && Array.isArray(availRes.data)) {
-          const mappedAvail = availRes.data.map(mapBackendCourseToFrontend);
-          setAvailableCourses(mappedAvail);
-        }
-      } catch (availErr) {
-        // Ignore for admin roles
+      if (availResult.status === 'fulfilled' && availResult.value?.data && Array.isArray(availResult.value.data)) {
+        setAvailableCourses(availResult.value.data.map(mapBackendCourseToFrontend));
       }
 
       await refreshAssignmentSubmissions();
@@ -513,10 +505,13 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     };
   }, [refreshCourses, refreshAssignmentSubmissions]);
 
+  const hasEnrolledCourses = myCourses.length > 0;
+
   const activeCourse =
     myCourses.find((c) => c.id === activeCourseId) ||
     courses.find((c) => c.id === activeCourseId) ||
     myCourses[0] ||
+    availableCourses[0] ||
     courses[0] ||
     publicCourses[0] ||
     INITIAL_COURSES[0];
@@ -1393,6 +1388,7 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         myCourses,
         availableCourses,
         publicCourses,
+        hasEnrolledCourses,
         activeCourse,
         activeCourseId,
         setActiveCourseId,

@@ -30,6 +30,7 @@ import {
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { useCourse } from '../../context/CourseContext';
 import { useAuth } from '../../context/AuthContext';
+import { useBusyActivity } from '../../context/ActivityGuardContext';
 import { api } from '../../lib/api';
 import { useCourseProgress } from '../../context/CourseProgressContext';
 import {
@@ -40,7 +41,6 @@ import {
 } from '../../lib/videoUtils';
 import { BunnyVideoPlayer } from '../../components/course/BunnyVideoPlayer';
 import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
-import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
 import { getModuleDisplayMeta, getCourseStructureSummary, hasStandaloneIntro } from '../../lib/courseHierarchy';
 
 export const MyCoursePage: React.FC = () => {
@@ -72,7 +72,6 @@ export const MyCoursePage: React.FC = () => {
 
   const { getAssessmentResult } = useCourseProgress();
   const { user } = useAuth();
-  const [showPurchaseModal, setShowPurchaseModal] = useState(false);
   const [showCourseIntroModal, setShowCourseIntroModal] = useState(false);
 
   const isAdmin = user?.role === 'ADMIN';
@@ -126,6 +125,8 @@ export const MyCoursePage: React.FC = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [studentResponseText, setStudentResponseText] = useState<string>('');
   const [isUploading, setIsUploading] = useState(false);
+
+  useBusyActivity('student-assignment-upload', isUploading, 'upload', 'Uploading assignment PDF submission');
   const [uploadSuccessMessage, setUploadSuccessMessage] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [hasDownloadedTemplate, setHasDownloadedTemplate] = useState<boolean>(false);
@@ -870,7 +871,7 @@ export const MyCoursePage: React.FC = () => {
     const courseFee = activeCourse.fee !== undefined ? Number(activeCourse.fee) : 750.0;
     return (
       <DashboardLayout headerSubtitle="COURSE PREVIEW">
-        <div className="max-w-4xl mx-auto space-y-6 pb-12">
+        <div className="space-y-6 pb-12">
           <div className="bg-[#0A192F] text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-2">
               <span className="inline-flex items-center space-x-1.5 bg-amber-500/20 border border-amber-400/40 text-amber-300 px-3 py-1 rounded-full text-xs font-bold">
@@ -886,7 +887,7 @@ export const MyCoursePage: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setShowPurchaseModal(true)}
+              onClick={() => navigate(`/payment/${activeCourse.id}`)}
               className="px-5 py-3 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer shrink-0"
             >
               Enroll & Unlock • £{courseFee.toFixed(2)}
@@ -896,7 +897,7 @@ export const MyCoursePage: React.FC = () => {
           {activeCourse.introType && activeCourse.introType !== 'none' && (
             <CourseIntroViewer
               course={activeCourse}
-              onEnrollClick={() => setShowPurchaseModal(true)}
+              onEnrollClick={() => navigate(`/payment/${activeCourse.id}`)}
               enrollLabel={`Enroll & Pay Fee • £${courseFee.toFixed(2)}`}
             />
           )}
@@ -939,16 +940,6 @@ export const MyCoursePage: React.FC = () => {
           </div>
         </div>
 
-        {showPurchaseModal && (
-          <CoursePurchaseModal
-            course={activeCourse}
-            onClose={() => setShowPurchaseModal(false)}
-            onSuccess={async () => {
-              setShowPurchaseModal(false);
-              await refreshCourses();
-            }}
-          />
-        )}
       </DashboardLayout>
     );
   }

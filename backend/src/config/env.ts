@@ -60,6 +60,7 @@ const envSchema = z.object({
 
   // Brevo Email
   BREVO_API_KEY: z.string().optional(),
+  BREVO_SMTP_KEY: z.string().optional(),
   BREVO_SENDER_EMAIL: z.string().default('admin@virtualautopsylms.com'),
   BREVO_SENDER_NAME: z.string().default('Virtual Autopsy LMS'),
 

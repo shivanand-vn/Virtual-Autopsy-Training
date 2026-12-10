@@ -7,7 +7,6 @@ import {
   Award,
   ArrowRight,
   PlayCircle,
-  FileText,
   FileCheck,
   AlertCircle,
   ChevronDown,
@@ -16,8 +15,7 @@ import {
   GraduationCap,
   Sparkles,
   Lock,
-  MessageSquare,
-  X
+  MessageSquare
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { useCourse } from '../../context/CourseContext';
@@ -25,11 +23,8 @@ import { useFinalExams } from '../../context/FinalExamContext';
 import { useAuth } from '../../context/AuthContext';
 import { RecentDiscussionsWidget } from '../../components/discussions/RecentDiscussionsWidget';
 import { CertificateCard } from '../../components/certificate/CertificateCard';
-import { SecurityNoticeModal } from '../../components/auth/SecurityNoticeModal';
-import { CoursePurchaseModal } from '../../components/dashboard/CoursePurchaseModal';
 import { CourseIntroViewer } from '../../components/course/CourseIntroViewer';
 import { getModuleDisplayMeta, getCourseStructureSummary, hasStandaloneIntro } from '../../lib/courseHierarchy';
-import type { Course } from '../../types/course';
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -38,14 +33,13 @@ export const DashboardPage: React.FC = () => {
     activeCourse,
     myCourses,
     availableCourses,
+    courses,
+    hasEnrolledCourses,
+    isLoading: isCoursesLoading,
     activeCourseId,
     setActiveCourseId,
-    refreshCourses,
     completedTopicIds,
-    isModuleCompletedByStudent,
     isModuleUnlocked,
-    isTopicUnlocked,
-    isTopicCompleted,
     isModuleAssessmentUnlocked,
     getModuleStatus,
     isCourseCompleted
@@ -57,27 +51,21 @@ export const DashboardPage: React.FC = () => {
     studentExamResult
   } = useFinalExams();
 
-  const [selectedCourseForPurchase, setSelectedCourseForPurchase] = useState<Course | null>(null);
-  const [selectedIntroCourse, setSelectedIntroCourse] = useState<Course | null>(null);
-
+  const [selectedIntroCourseId, setSelectedIntroCourseId] = useState<string | null>(null);
   const [expandedModuleId, setExpandedModuleId] = useState<string | null>(
     activeCourse?.modules[0]?.id || null
   );
 
-  const [showSecurityNotice, setShowSecurityNotice] = useState<boolean>(() => {
-    if (!user || user.role !== 'STUDENT') return false;
-    if (!user.isTemporaryPassword) return false;
-    const dismissedKey = `vat_security_notice_dismissed_${user.email.toLowerCase()}`;
-    return sessionStorage.getItem(dismissedKey) !== 'true';
-  });
-
-  const handleDismissSecurityNotice = () => {
-    if (user?.email) {
-      const dismissedKey = `vat_security_notice_dismissed_${user.email.toLowerCase()}`;
-      sessionStorage.setItem(dismissedKey, 'true');
-    }
-    setShowSecurityNotice(false);
-  };
+  // Use /courses/available primarily, falling back to published non-enrolled catalog courses if still hydrating
+  const dashboardCourses =
+    availableCourses.length > 0
+      ? availableCourses
+      : courses.filter(
+          (c) =>
+            c.status === 'published' &&
+            c.isPublishedOnLanding !== false &&
+            !myCourses.some((mc) => mc.id === c.id)
+        );
 
   const toggleModule = (id: string) => {
     setExpandedModuleId(expandedModuleId === id ? null : id);
@@ -120,109 +108,220 @@ export const DashboardPage: React.FC = () => {
 
   return (
     <DashboardLayout headerSubtitle="DASHBOARD">
-      <SecurityNoticeModal isOpen={showSecurityNotice} onClose={handleDismissSecurityNotice} />
       <div className="space-y-6 pb-12">
-        {/* NEW AVAILABLE COURSES - DISPLAYED ABOVE BLUE CARD (ENTIRE ROW, CARD BY CARD, MATCHING COLOR) */}
-        {availableCourses && availableCourses.length > 0 && (
-          <div className="space-y-4">
-            {availableCourses.map((ac) => {
-              const fee = ac.fee !== undefined ? Number(ac.fee) : 750.0;
-              return (
-                <div
-                  key={ac.id}
-                  className="bg-gradient-to-br from-[#0c1f3a] via-[#0A192F] to-[#071526] text-white rounded-3xl p-6 sm:p-8 relative overflow-hidden shadow-xl border border-amber-500/40"
-                >
-                  <div className="absolute -right-12 -bottom-12 w-64 h-64 bg-amber-500/15 rounded-full blur-3xl pointer-events-none" />
-                  <div className="absolute right-36 top-0 w-40 h-40 bg-sky-500/10 rounded-full blur-2xl pointer-events-none" />
-
-                  <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-                    <div className="space-y-3 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center space-x-1.5 bg-amber-500/25 border border-amber-400/50 text-amber-300 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider">
-                          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                          <span>NEW COURSE AVAILABLE</span>
-                        </span>
-                        <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-300 bg-slate-800/90 border border-slate-700 px-2.5 py-1 rounded-full">
-                          {ac.duration || '16 Weeks'}
-                        </span>
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 bg-emerald-950/60 border border-emerald-500/30 px-2.5 py-1 rounded-full">
-                          CPD Accredited
-                        </span>
-                      </div>
-
-                      <div>
-                        <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                          {ac.title || ac.name}
-                        </h2>
-                        <p className="text-slate-300 text-sm max-w-3xl leading-relaxed mt-1">
-                          {ac.shortDescription || ac.description}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300/80 pt-1">
-                        <span className="flex items-center space-x-1.5">
-                          <BookOpen className="w-3.5 h-3.5 text-amber-400" />
-                          <span>{ac.modules?.length || 0} Core Modules</span>
-                        </span>
-                        <span>•</span>
-                        <span className="flex items-center space-x-1.5">
-                          <Award className="w-3.5 h-3.5 text-amber-400" />
-                          <span>Verified Certificate Upon Completion</span>
-                        </span>
-                        <span>•</span>
-                        <span>Instant Access Upon Enrollment</span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end justify-center gap-3 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-800/80">
-                      <div className="text-left lg:text-right">
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                          COURSE ENROLLMENT FEE
-                        </span>
-                        <span className="text-2xl sm:text-3xl font-black text-amber-400 font-mono">
-                          £{fee.toFixed(2)} GBP
-                        </span>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
-                        {ac.introType && ac.introType !== 'none' && (
-                          <button
-                            type="button"
-                            onClick={() => setSelectedIntroCourse(ac)}
-                            className="flex-1 sm:flex-initial py-2.5 px-4 bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 font-bold text-xs rounded-xl transition-all cursor-pointer flex items-center justify-center space-x-1.5"
-                          >
-                            {ac.introType === 'video' ? (
-                              <PlayCircle className="w-3.5 h-3.5 text-emerald-300" />
-                            ) : (
-                              <FileText className="w-3.5 h-3.5 text-emerald-300" />
-                            )}
-                            <span>{ac.introType === 'video' ? 'Watch Free Intro' : 'View Intro Doc'}</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/courses/${ac.id}`)}
-                          className="flex-1 sm:flex-initial py-2.5 px-4 bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs rounded-xl transition-all cursor-pointer flex items-center justify-center space-x-1.5"
-                        >
-                          <span>Course Info</span>
-                          <ArrowRight className="w-3.5 h-3.5 text-slate-300" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedCourseForPurchase(ac)}
-                          className="flex-1 sm:flex-initial py-2.5 px-5 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer flex items-center justify-center space-x-1.5"
-                        >
-                          <span>Enroll & Pay Fee • £{fee.toFixed(2)}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+        {!hasEnrolledCourses && (
+          <div className="bg-[#0A192F] text-white rounded-3xl p-6 sm:p-8 relative overflow-hidden shadow-xl border border-slate-800">
+            <div className="absolute -right-12 -bottom-12 w-64 h-64 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
+            <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="space-y-2">
+                <div className="inline-flex items-center space-x-2 bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 px-3 py-1 rounded-full text-xs font-semibold">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Free Student Portal Access</span>
                 </div>
-              );
-            })}
+                <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                  Welcome, {user?.fullName || 'Scholar'}
+                </h1>
+                <p className="text-slate-300 text-sm max-w-5xl leading-relaxed">
+                  Explore each published course introduction below for free directly inside your dashboard. When you are ready for full video modules, case evaluations, final exams, and CPD certification, complete fee payment for your chosen program.
+                </p>
+              </div>
+              {dashboardCourses[0] && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/payment/${dashboardCourses[0].id}`)}
+                  className="shrink-0 px-5 py-3 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer flex items-center space-x-2"
+                >
+                  <span>Unlock Full Program</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
         )}
 
+        {/* AVAILABLE COURSES LIST (LANDING-PAGE CARD DESIGN; CLICKING REVEALS FREE INTRO MODULE) */}
+        {(dashboardCourses.length > 0 || (isCoursesLoading && !hasEnrolledCourses)) && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-widest text-amber-600 block">
+                  Accredited Certifications
+                </span>
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[#0A192F] tracking-tight">
+                  Online Training Courses
+                </h2>
+              </div>
+              {dashboardCourses.length > 0 && (
+                <span className="text-xs font-mono font-semibold text-slate-600 bg-white border border-slate-200 px-3 py-1 rounded-full shadow-2xs">
+                  {dashboardCourses.length} Available Program{dashboardCourses.length === 1 ? '' : 's'}
+                </span>
+              )}
+            </div>
+
+            {isCoursesLoading && dashboardCourses.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs font-semibold text-slate-500 animate-pulse">
+                Loading available training programs...
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {dashboardCourses.map((ac) => {
+                  const fee = ac.fee !== undefined ? Number(ac.fee) : 750.0;
+                  const isSelected = selectedIntroCourseId === ac.id;
+                  const hasIntro = Boolean(ac.introType && ac.introType !== 'none');
+
+                  return (
+                    <div
+                      key={ac.id}
+                      onClick={() => setSelectedIntroCourseId(isSelected ? null : ac.id)}
+                      className={`bg-white rounded-2xl border transition-all duration-200 overflow-hidden shadow-2xs hover:shadow-md cursor-pointer ${
+                        isSelected
+                          ? 'border-amber-400 ring-2 ring-amber-400/25'
+                          : 'border-slate-200/90 hover:border-amber-300'
+                      }`}
+                    >
+                      <div className="p-5 sm:p-6 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded">
+                              {ac.duration || '16 Weeks'}
+                            </span>
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded">
+                              CPD Accredited
+                            </span>
+                            {hasIntro && (
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-sky-800 bg-sky-50 border border-sky-200 px-2.5 py-0.5 rounded">
+                                Free Intro Included
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-lg font-black text-amber-600 font-mono">
+                            £{fee.toFixed(2)} GBP
+                          </span>
+                        </div>
+
+                        <div>
+                          <h3 className="text-base sm:text-lg font-extrabold text-[#0A192F] leading-snug">
+                            {ac.title || ac.name}
+                          </h3>
+                          <p className="text-xs sm:text-sm text-slate-500 leading-relaxed mt-1">
+                            {ac.shortDescription || ac.description}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 pt-1">
+                          <span className="flex items-center space-x-1.5 font-medium text-slate-700">
+                            <BookOpen className="w-3.5 h-3.5 text-amber-600" />
+                            <span>{ac.modules?.length || 0} Core Modules</span>
+                          </span>
+                          <span>•</span>
+                          <span className="flex items-center space-x-1.5 font-medium text-slate-700">
+                            <Award className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Official Certificate</span>
+                          </span>
+                          <span>•</span>
+                          <span className="text-slate-500">
+                            Self-Paced 24/7 Access
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 sm:px-6 bg-slate-50/80 border-t border-slate-100 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+                        <p className="text-[11px] text-slate-500">
+                          {isSelected
+                            ? 'Showing free introductory module below.'
+                            : 'Click anywhere on this course to open the free introductory module.'}
+                        </p>
+                        <div
+                          className="flex flex-wrap items-center gap-2.5 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setSelectedIntroCourseId(isSelected ? null : ac.id)}
+                            className="flex-1 sm:flex-initial py-2 px-4 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center justify-center space-x-1.5"
+                          >
+                            <PlayCircle className="w-3.5 h-3.5 text-amber-600" />
+                            <span>{isSelected ? 'Hide Free Intro' : 'Watch Free Intro'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveCourseId(ac.id);
+                              navigate('/my-course');
+                            }}
+                            className="flex-1 sm:flex-initial py-2 px-4 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center justify-center space-x-1.5"
+                          >
+                            <span>Course Preview</span>
+                            <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/payment/${ac.id}`)}
+                            className="flex-1 sm:flex-initial py-2 px-5 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-extrabold text-xs rounded-lg shadow-2xs transition-all cursor-pointer flex items-center justify-center space-x-1.5"
+                          >
+                            <span>Enroll &amp; Pay • £{fee.toFixed(2)}</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* FREE INTRO MODULE (REVEALED WHEN COURSE IS CLICKED) */}
+                      {isSelected && (
+                        <div
+                          className="p-4 sm:p-6 bg-slate-50 border-t border-amber-200 space-y-3 cursor-default"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center space-x-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-700">
+                              <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                              <span>Free Introductory Module</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveCourseId(ac.id);
+                                navigate('/my-course');
+                              }}
+                              className="text-xs font-bold text-amber-700 hover:text-amber-800 underline cursor-pointer"
+                            >
+                              Open Full Course Preview →
+                            </button>
+                          </div>
+
+                          {hasIntro ? (
+                            <CourseIntroViewer
+                              course={ac}
+                              onEnrollClick={() => navigate(`/payment/${ac.id}`)}
+                              enrollLabel={`Pay Fee & Unlock Remaining Modules • £${fee.toFixed(2)}`}
+                            />
+                          ) : (
+                            <div className="p-4 bg-white rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <p className="text-xs text-slate-600">
+                                Preview full module curriculum and syllabus details before enrolling.
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveCourseId(ac.id);
+                                  navigate('/my-course');
+                                }}
+                                className="px-4 py-2 bg-[#0A192F] text-white text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                              >
+                                View Course Preview
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {hasEnrolledCourses ? (
+          <>
         {/* Welcome Header & Hero Banner */}
         <div className="bg-[#0A192F] text-white rounded-3xl p-6 sm:p-8 relative overflow-hidden shadow-xl border border-slate-800">
           <div className="absolute -right-12 -bottom-12 w-64 h-64 bg-amber-500/10 rounded-full blur-3xl pointer-events-none" />
@@ -723,59 +822,46 @@ export const DashboardPage: React.FC = () => {
             </div>
           </div>
         </div>
-      </div>
-
-      {/* Free Intro Preview Modal */}
-      {selectedIntroCourse && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs animate-fade-in"
-          onClick={() => setSelectedIntroCourse(null)}
-        >
-          <div
-            className="bg-white rounded-3xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                  Free Course Introduction
-                </span>
-                <h3 className="text-lg font-black text-[#0A192F] mt-1">
-                  {selectedIntroCourse.title || selectedIntroCourse.name}
-                </h3>
+          </>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 bg-white p-6 sm:p-8 rounded-3xl border border-slate-200/80 shadow-xs flex flex-col justify-between space-y-4">
+              <div className="space-y-2">
+                <div className="inline-flex items-center space-x-2 text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full text-xs font-bold">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Full Modules Locked Until Enrollment</span>
+                </div>
+                <h2 className="text-xl font-extrabold text-[#0A192F]">
+                  Ready to Unlock Core Training Modules?
+                </h2>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Your free account includes unrestricted access to the course introduction video/document above. Complete the course fee checkout to unlock all paid curriculum modules, case evaluation assignments, final exam attempts, and your verified CPD diploma.
+                </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedIntroCourse(null)}
-                className="p-2 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex flex-wrap gap-3 pt-2">
+                {dashboardCourses[0] && (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/payment/${dashboardCourses[0].id}`)}
+                    className="px-5 py-2.5 bg-[#0A192F] hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition-all cursor-pointer inline-flex items-center space-x-2"
+                  >
+                    <span>Proceed to Course Payment</span>
+                    <ArrowRight className="w-4 h-4 text-amber-400" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate('/my-course')}
+                  className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition-all cursor-pointer"
+                >
+                  Inspect Full Syllabus Preview
+                </button>
+              </div>
             </div>
-            <CourseIntroViewer
-              course={selectedIntroCourse}
-              onEnrollClick={() => {
-                const target = selectedIntroCourse;
-                setSelectedIntroCourse(null);
-                setSelectedCourseForPurchase(target);
-              }}
-              enrollLabel={`Enroll & Pay Fee • £${(selectedIntroCourse.fee !== undefined ? Number(selectedIntroCourse.fee) : 750).toFixed(2)}`}
-            />
+            <RecentDiscussionsWidget />
           </div>
-        </div>
-      )}
-
-      {/* Course Purchase Modal */}
-      {selectedCourseForPurchase && (
-        <CoursePurchaseModal
-          course={selectedCourseForPurchase}
-          onClose={() => setSelectedCourseForPurchase(null)}
-          onSuccess={async () => {
-            setSelectedCourseForPurchase(null);
-            await refreshCourses();
-          }}
-        />
-      )}
+        )}
+      </div>
     </DashboardLayout>
   );
 };

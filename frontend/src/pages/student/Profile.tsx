@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { useAuth } from '../../context/AuthContext';
+import { useBusyActivity } from '../../context/ActivityGuardContext';
+import { ConfirmModal } from '../../components/common/ConfirmModal';
 
 export const ProfilePage: React.FC = () => {
   const { user, uploadAvatar, removeAvatar, updateProfile } = useAuth();
@@ -28,8 +30,13 @@ export const ProfilePage: React.FC = () => {
 
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [isRemovingAvatar, setIsRemovingAvatar] = useState(false);
+  const [showRemovePhotoModal, setShowRemovePhotoModal] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useBusyActivity('student-avatar-upload', isUploadingAvatar && !isRemovingAvatar, 'upload', 'Uploading profile photo');
+  useBusyActivity('student-avatar-delete', isRemovingAvatar, 'delete', 'Removing profile photo');
 
   // Sync state whenever authenticated user updates
   useEffect(() => {
@@ -86,11 +93,15 @@ export const ProfilePage: React.FC = () => {
     }
   };
 
-  const handleRemovePhoto = async () => {
+  const handleRemovePhoto = () => {
     if (!user?.avatar) return;
-    if (!window.confirm('Are you sure you want to remove your profile photo?')) return;
+    setShowRemovePhotoModal(true);
+  };
 
+  const confirmRemovePhoto = async () => {
+    setShowRemovePhotoModal(false);
     setIsUploadingAvatar(true);
+    setIsRemovingAvatar(true);
     setErrorMsg(null);
 
     try {
@@ -101,6 +112,7 @@ export const ProfilePage: React.FC = () => {
       showError(err.message || 'Failed to remove photo.');
     } finally {
       setIsUploadingAvatar(false);
+      setIsRemovingAvatar(false);
     }
   };
 
@@ -336,6 +348,14 @@ export const ProfilePage: React.FC = () => {
           </div>
         </div>
       </div>
+      <ConfirmModal
+        isOpen={showRemovePhotoModal}
+        title="Remove Profile Photo?"
+        message="Are you sure you want to remove your profile photo?"
+        confirmLabel="Remove Photo"
+        onConfirm={confirmRemovePhoto}
+        onCancel={() => setShowRemovePhotoModal(false)}
+      />
     </DashboardLayout>
   );
 };

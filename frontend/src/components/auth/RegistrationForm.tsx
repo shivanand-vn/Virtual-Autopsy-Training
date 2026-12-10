@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useRegistrationFlow, normalizeCourseFee, type SelectedCourseInfo } from '../../context/RegistrationFlowContext';
-import { useCourse } from '../../context/CourseContext';
+import { useRegistrationFlow } from '../../context/RegistrationFlowContext';
+import { useAuth } from '../../context/AuthContext';
 import { StepIndicator } from './StepIndicator';
 import { FormInput } from '../common/FormInput';
 import { SelectInput } from '../common/SelectInput';
@@ -12,7 +12,15 @@ import { PrimaryButton } from '../common/PrimaryButton';
 import { StatusBadge } from '../common/StatusBadge';
 import { validateMobileNumber, getCountryIso, ALL_COUNTRIES } from '../../utils/phoneValidation';
 import { api, sanitizeErrorMessage } from '../../lib/api';
-import { AlertCircle, BookOpen, Info, Loader2, ArrowLeft } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  KeyRound,
+  Loader2,
+  Mail,
+  ShieldCheck,
+} from 'lucide-react';
 import type { RegistrationFormData, FormErrors } from '../../types/auth';
 import type { CountryCode } from 'libphonenumber-js/max';
 
@@ -33,22 +41,29 @@ const QUALIFICATION_OPTIONS = [
   { value: 'Others', label: 'Others' },
 ];
 
+export interface RegistrationLoginPrefillState {
+  prefillEmail?: string;
+  prefillPassword?: string;
+  fromRegistration?: boolean;
+}
+
 interface RegistrationFormProps {
-  onFlipToLogin?: () => void;
+  onFlipToLogin?: (loginState?: RegistrationLoginPrefillState) => void;
 }
 
 export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogin }) => {
   const navigate = useNavigate();
+  const { setAuthOverlay } = useAuth();
   const {
     step,
     setStep,
     registrationData,
+    demoCredential,
+    isCompletingRegistration,
     saveStep1AndContinue,
-    saveStep2AndContinue,
-    selectedCourses,
-    setSelectedCourses,
+    completeRegistrationWithOtp,
+    resetFlow,
   } = useRegistrationFlow();
-  const { publicCourses } = useCourse();
 
   const [formData, setFormData] = useState<RegistrationFormData>(registrationData);
   const [errors, setErrors] = useState<FormErrors>({});
@@ -56,101 +71,32 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
   const [isDuplicateAccount, setIsDuplicateAccount] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
 
-  const [availableCourses, setAvailableCourses] = useState<SelectedCourseInfo[]>([]);
-  const [isLoadingCourses, setIsLoadingCourses] = useState(false);
+  // Step 2: Email Confirmation & OTP Verification State
+  const [confirmEmail, setConfirmEmail] = useState('');
+  const [confirmEmailError, setConfirmEmailError] = useState<string | null>(null);
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [otpSuccessMsg, setOtpSuccessMsg] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
-  // Sync state if context registrationData updates
+  // Sync local Step 1 form state if context updates
   useEffect(() => {
     setFormData(registrationData);
   }, [registrationData]);
 
-  // Fetch published courses dynamically from backend API
+  // Resend countdown timer
   useEffect(() => {
-    let isMounted = true;
-    setIsLoadingCourses(true);
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => prev - 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
-    api.get('/courses/public')
-      .then((res) => {
-        if (!isMounted) return;
-        const rawList = Array.isArray(res.data)
-          ? res.data
-          : Array.isArray(res.data?.data)
-          ? res.data.data
-          : [];
-
-        const published: SelectedCourseInfo[] = rawList
-          .filter((c: any) => !c.status || c.status.toLowerCase() === 'published')
-          .map((c: any) => ({
-            id: c.id,
-            title: c.title || c.name || 'Virtual Autopsy Training',
-            fee: normalizeCourseFee(c.fee),
-            currency: c.currency || 'GBP',
-          }));
-
-        if (published.length > 0) {
-          setAvailableCourses(published);
-        } else if (publicCourses.length > 0) {
-          const fallback = publicCourses
-            .filter((c) => c.status === 'published')
-            .map((c) => ({
-              id: c.id,
-              title: c.title || c.name,
-              fee: normalizeCourseFee(c.fee),
-              currency: c.currency || 'GBP',
-            }));
-          setAvailableCourses(fallback);
-        }
-      })
-      .catch((err) => {
-        console.warn('Failed to load courses from API, checking CourseContext:', err);
-        if (isMounted && publicCourses.length > 0) {
-          const fallback = publicCourses
-            .filter((c) => c.status === 'published')
-            .map((c) => ({
-              id: c.id,
-              title: c.title || c.name,
-              fee: normalizeCourseFee(c.fee),
-              currency: c.currency || 'GBP',
-            }));
-          setAvailableCourses(fallback);
-        }
-      })
-      .finally(() => {
-        if (isMounted) setIsLoadingCourses(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  const handleToggleCourse = (course: SelectedCourseInfo) => {
-    const isSelected = selectedCourses.some((c) => c.id === course.id);
-    let next: SelectedCourseInfo[];
-    if (isSelected) {
-      next = selectedCourses.filter((c) => c.id !== course.id);
-    } else {
-      next = [...selectedCourses, course];
-    }
-    setSelectedCourses(next);
-    if (next.length > 0) {
-      setErrors((prev) => {
-        const updated = { ...prev };
-        delete updated.courses;
-        return updated;
-      });
-    }
-  };
-
-  const formatPrice = (amount: number, currency: string = 'GBP') => {
-    const sym = currency === 'USD' ? '$' : currency === 'EUR' ? '€' : '£';
-    return `${sym}${Number(amount).toFixed(2)}`;
-  };
-
-  const totalSelectedAmount = selectedCourses.reduce((sum, c) => sum + (Number(c.fee) || 0), 0);
-  const primaryCurrency = selectedCourses[0]?.currency || availableCourses[0]?.currency || 'GBP';
-
-  // Step 1 Validation: Personal Details & Qualification
   const validateStep1 = (): boolean => {
     const newErrors: FormErrors = {};
 
@@ -164,17 +110,14 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
       newErrors.email = 'Please enter a valid email address.';
     }
 
-    // Country selection is mandatory
     if (!formData.country?.trim() && !formData.countryIso?.trim()) {
       newErrors.country = 'Please select your country.';
     }
 
-    // Registration Number is mandatory
     if (!formData.regNumber?.trim()) {
       newErrors.regNumber = 'Registration Number is required.';
     }
 
-    // Mobile number validation
     const currentIso = (formData.countryIso as CountryCode) || getCountryIso(formData.countryCode, formData.countryIso);
     if (formData.phoneNumber.trim()) {
       const phoneValidation = validateMobileNumber(formData.phoneNumber, currentIso, formData.countryCode, formData.country);
@@ -191,7 +134,6 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
       newErrors.qualificationOther = 'Please specify your profession or background.';
     }
 
-    // Default organization for backend compatibility
     if (!formData.organization?.trim()) {
       formData.organization = 'Medical Institution';
     }
@@ -220,22 +162,23 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
     }
 
     setIsCheckingEmail(true);
-
     try {
-      // Pre-validate that email is not already registered
       const res = await api.post('/auth/check-email', { email: formData.email.trim() });
       if (res.data?.exists) {
         const errorMsg = 'An account with this email address already exists. Please sign in instead.';
         setIsDuplicateAccount(true);
         setAccountError(errorMsg);
-        setErrors((prev) => ({
-          ...prev,
-          email: errorMsg,
-        }));
+        setErrors((prev) => ({ ...prev, email: errorMsg }));
         return;
       }
 
-      // Email is available: Save Step 1 registration details and advance to Step 2 (Course Selection)
+      // Reset Step 2 transient states when transitioning from Step 1
+      setConfirmEmail('');
+      setConfirmEmailError(null);
+      setOtpSent(false);
+      setOtpDigits(['', '', '', '', '', '']);
+      setOtpError(null);
+      setOtpSuccessMsg(null);
       saveStep1AndContinue(formData);
     } catch (err: any) {
       if (
@@ -247,34 +190,194 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
         const errorMsg = 'An account with this email address already exists. Please sign in instead.';
         setIsDuplicateAccount(true);
         setAccountError(errorMsg);
-        setErrors((prev) => ({
-          ...prev,
-          email: errorMsg,
-        }));
+        setErrors((prev) => ({ ...prev, email: errorMsg }));
       } else {
         setIsDuplicateAccount(false);
-        const errorMsg = sanitizeErrorMessage(
-          err.message,
-          'Unable to continue at the moment. Please check your internet connection and try again.'
+        setAccountError(
+          sanitizeErrorMessage(
+            err.message,
+            'Unable to continue at the moment. Please check your internet connection and try again.'
+          )
         );
-        setAccountError(errorMsg);
       }
     } finally {
       setIsCheckingEmail(false);
     }
   };
 
-  const handleStep2Submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedCourses || selectedCourses.length === 0) {
-      setErrors({ courses: 'Please select at least one course to continue.' });
+  const handleConfirmEmailChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setConfirmEmail(val);
+    setOtpSent(false);
+    setOtpDigits(['', '', '', '', '', '']);
+    setOtpError(null);
+    setOtpSuccessMsg(null);
+
+    const step1Email = (registrationData.email || '').trim();
+    if (val.trim() && step1Email && val.trim().toLowerCase() !== step1Email.toLowerCase()) {
+      setConfirmEmailError('Email does not match the email entered in Personal Details.');
+    } else {
+      setConfirmEmailError(null);
+    }
+  };
+
+  const handleSendOtp = async () => {
+    const enteredEmail = confirmEmail.trim();
+    const step1Email = (registrationData.email || '').trim();
+
+    if (!enteredEmail) {
+      setConfirmEmailError('Please type your email address to confirm.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(enteredEmail)) {
+      setConfirmEmailError('Please enter a valid email address.');
+      return;
+    }
+    if (step1Email && enteredEmail.toLowerCase() !== step1Email.toLowerCase()) {
+      setConfirmEmailError('Please enter the exact same email address used in Personal Details.');
       return;
     }
 
-    saveStep2AndContinue(selectedCourses);
-    const searchParams = new URLSearchParams(window.location.search);
-    const courseId = searchParams.get('courseId');
-    navigate(courseId ? `/payment?courseId=${courseId}` : '/payment');
+    setIsSendingOtp(true);
+    setOtpError(null);
+    setOtpSuccessMsg(null);
+
+    try {
+      const res = await api.post('/auth/send-registration-otp', {
+        email: enteredEmail,
+        fullName: registrationData.fullName || 'Medical Candidate',
+      });
+      setOtpSent(true);
+      setOtpDigits(['', '', '', '', '', '']);
+      setResendCooldown(60);
+      setOtpSuccessMsg(res.message || `A 6-digit verification OTP has been sent to ${enteredEmail}.`);
+      setTimeout(() => {
+        otpInputRefs.current[0]?.focus();
+      }, 100);
+    } catch (err: any) {
+      setOtpError(sanitizeErrorMessage(err.message, 'Unable to send OTP code. Please try again.'));
+    } finally {
+      setIsSendingOtp(false);
+    }
+  };
+
+  const handleVerifyAndComplete = async (codeToVerify?: string) => {
+    const cleanOtp = (codeToVerify ?? otpDigits.join('')).trim();
+    if (cleanOtp.length !== 6) {
+      setOtpError('Please enter the complete 6-digit verification code.');
+      return;
+    }
+
+    const enteredEmail = confirmEmail.trim();
+    setIsVerifyingOtp(true);
+    setOtpError(null);
+    setOtpSuccessMsg(null);
+
+    const otpTimer = setTimeout(() => {
+      setAuthOverlay({ show: true, mode: 'scanner', title: 'Verifying email & creating account...' });
+    }, 250);
+
+    try {
+      await api.post('/auth/verify-registration-otp', {
+        email: enteredEmail,
+        otp: cleanOtp,
+      });
+
+      const result = await completeRegistrationWithOtp(enteredEmail);
+      if (!result.ok) {
+        setOtpError(result.error || 'Could not create your account. Please try again.');
+        return;
+      }
+      setConfirmEmailError(null);
+    } catch (err: any) {
+      const rawMessage = err?.message || '';
+      if (rawMessage.includes('Too many invalid attempts') || err?.status === 429) {
+        setOtpError('Too many invalid attempts. Please request a new verification code.');
+      } else {
+        setOtpError(sanitizeErrorMessage(err?.message, 'Invalid OTP. Please check the code and try again.'));
+      }
+    } finally {
+      clearTimeout(otpTimer);
+      setAuthOverlay(null);
+      setIsVerifyingOtp(false);
+    }
+  };
+
+  const handleDigitChange = (index: number, value: string) => {
+    const cleaned = value.replace(/\D/g, '');
+    if (!cleaned) {
+      const updated = [...otpDigits];
+      updated[index] = '';
+      setOtpDigits(updated);
+      setOtpError(null);
+      return;
+    }
+
+    if (cleaned.length > 1) {
+      const chars = cleaned.slice(0, 6).split('');
+      const updated = [...otpDigits];
+      chars.forEach((c, i) => {
+        if (index + i < 6) updated[index + i] = c;
+      });
+      setOtpDigits(updated);
+      setOtpError(null);
+      const nextIdx = Math.min(index + chars.length, 5);
+      otpInputRefs.current[nextIdx]?.focus();
+      return;
+    }
+
+    const updated = [...otpDigits];
+    updated[index] = cleaned;
+    setOtpDigits(updated);
+    setOtpError(null);
+
+    if (index < 5 && cleaned) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleDigitKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace') {
+      if (!otpDigits[index] && index > 0) {
+        const updated = [...otpDigits];
+        updated[index - 1] = '';
+        setOtpDigits(updated);
+        otpInputRefs.current[index - 1]?.focus();
+      }
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleDigitPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!pasted) return;
+    const chars = pasted.split('');
+    const newDigits = ['', '', '', '', '', ''];
+    chars.forEach((c, i) => {
+      newDigits[i] = c;
+    });
+    setOtpDigits(newDigits);
+    setOtpError(null);
+    const targetIdx = Math.min(chars.length, 5);
+    otpInputRefs.current[targetIdx]?.focus();
+  };
+
+  const handleProceedToAutoFilledLogin = () => {
+    const loginState: RegistrationLoginPrefillState = {
+      prefillEmail: demoCredential?.email || registrationData.email,
+      prefillPassword: demoCredential?.temporaryPassword || '',
+      fromRegistration: true,
+    };
+    resetFlow();
+    if (onFlipToLogin) {
+      onFlipToLogin(loginState);
+    } else {
+      navigate('/login', { state: loginState });
+    }
   };
 
   const handleCountryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
@@ -355,63 +458,65 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
     }
   };
 
+  const isRegistrationDone = Boolean(demoCredential?.email);
+
   return (
     <div className="bg-white rounded-2xl shadow-card-lg border border-slate-200/80 p-6 sm:p-8 lg:p-8 h-full min-h-full flex flex-col justify-between overflow-hidden">
-      {/* Top Header Card Info */}
+      {/* Top Header */}
       <div className="shrink-0 pb-1.5 space-y-2">
         <div className="flex items-center justify-between gap-4">
-          <StatusBadge>APPLICATION FORM</StatusBadge>
+          <StatusBadge>FREE PORTAL REGISTRATION</StatusBadge>
         </div>
 
-        {/* 3-Step Indicator */}
-        <StepIndicator currentStep={step === 3 ? 2 : (step as 1 | 2)} />
+        <StepIndicator currentStep={step} isCompleted={isRegistrationDone} />
 
         <div>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-navy-950 tracking-tight">
-            {step === 1 ? 'Personal Details' : 'Course Selection'}
+            {isRegistrationDone
+              ? 'Account Created'
+              : step === 1
+              ? 'Personal Details'
+              : 'Confirm Email & Verify OTP'}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-            {step === 1
-              ? 'Please provide your details and qualification to begin your application.'
-              : 'Choose the accredited training courses you wish to enroll in.'}
+            {isRegistrationDone
+              ? 'Your temporary login details have been emailed to you.'
+              : step === 1
+              ? 'Create your free account to access course introductions inside your Student Dashboard.'
+              : 'Confirm your email address, enter the 6-digit OTP, and receive your temporary password.'}
           </p>
         </div>
       </div>
 
-      {/* Account Error Alert Banner */}
+      {/* Account Error Banner */}
       {accountError && (
         <div className="mx-0 my-1 p-3 bg-red-50 border border-red-200 rounded-xl flex items-start gap-2.5 text-xs text-red-800 animate-fadeIn">
           <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
           <div className="flex-1">
             <span>{accountError} </span>
-            {isDuplicateAccount && (
-              onFlipToLogin ? (
+            {isDuplicateAccount &&
+              (onFlipToLogin ? (
                 <button
                   type="button"
-                  onClick={onFlipToLogin}
+                  onClick={() => onFlipToLogin()}
                   className="font-bold text-amber-600 underline hover:text-amber-700 ml-1 cursor-pointer"
                 >
                   Please sign in instead.
                 </button>
               ) : (
-                <Link
-                  to="/login"
-                  className="font-bold text-amber-600 underline hover:text-amber-700 ml-1 cursor-pointer"
-                >
+                <Link to="/login" className="font-bold text-amber-600 underline hover:text-amber-700 ml-1 cursor-pointer">
                   Please sign in instead.
                 </Link>
-              )
-            )}
+              ))}
           </div>
         </div>
       )}
 
       {/* ========================================================================= */}
-      {/* STEP 1: PERSONAL DETAILS FORM */}
+      {/* STEP 1: PERSONAL DETAILS */}
       {/* ========================================================================= */}
-      {step === 1 && (
+      {step === 1 && !isRegistrationDone && (
         <form onSubmit={handleStep1Submit} className="flex-1 overflow-y-auto pr-1.5 space-y-3.5 custom-scrollbar my-1.5" noValidate>
-          {/* Row 1: Full Name & Email */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <FormInput
               label="Full Name"
@@ -442,7 +547,6 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
             />
           </div>
 
-          {/* Row 2: Country & Registration Number */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <SelectInput
               label="Country"
@@ -472,7 +576,6 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
             />
           </div>
 
-          {/* Row 3: Mobile Number & Qualification */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             <PhoneInput
               label="Mobile Number"
@@ -509,7 +612,6 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
             />
           </div>
 
-          {/* Conditional "Please specify" field when Qualification === "Others" */}
           {formData.qualification === 'Others' && (
             <FormInput
               label="Please specify"
@@ -521,7 +623,6 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
             />
           )}
 
-          {/* Row 4: CV Upload Component */}
           <FileUpload
             label="Upload your CV"
             required
@@ -529,10 +630,7 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
             onFileSelect={(file) => {
               if (file && file.size > MAX_FILE_SIZE) {
                 setFormData((prev) => ({ ...prev, cvFile: null }));
-                setErrors((prev) => ({
-                  ...prev,
-                  cvFile: MAX_FILE_SIZE_ERROR,
-                }));
+                setErrors((prev) => ({ ...prev, cvFile: MAX_FILE_SIZE_ERROR }));
                 return;
               }
               setFormData((prev) => ({ ...prev, cvFile: file }));
@@ -547,7 +645,6 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
             error={errors.cvFile}
           />
 
-          {/* Mandatory Consent Checkbox */}
           <div className="pt-0.5">
             <Checkbox
               id="consent"
@@ -574,134 +671,170 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
                   >
                     Privacy Policy
                   </Link>{' '}
-                  and consent to the processing of my personal, contact, and qualification information for course admission, payment processing, training access, and official certification. <span className="text-red-500 font-bold">*</span>
+                  and consent to the processing of my personal, contact, and qualification information for account creation, training access, and certification. <span className="text-red-500 font-bold">*</span>
                 </span>
               }
             />
           </div>
 
-          {/* Step 1 Submit Button: "Continue to Course Selection" */}
           <div className="pt-2">
             <PrimaryButton type="submit" isLoading={isCheckingEmail}>
-              Continue to Course Selection
+              Continue to Email Verification
             </PrimaryButton>
           </div>
         </form>
       )}
 
       {/* ========================================================================= */}
-      {/* STEP 2: COURSE SELECTION FORM */}
+      {/* STEP 2: CONFIRM EMAIL & OTP VERIFICATION */}
       {/* ========================================================================= */}
-      {step === 2 && (
-        <form onSubmit={handleStep2Submit} className="flex-1 overflow-y-auto pr-1.5 space-y-4 custom-scrollbar my-1.5" noValidate>
-          {/* Header row with course counter */}
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5 select-none">
-              <BookOpen className="w-4 h-4 text-amber-600" />
-              <span>Available Courses</span>
-              <span className="text-amber-600 font-bold">*</span>
-            </label>
-            <span className="text-[11px] text-slate-400 font-normal">
-              (Choose one or more courses)
-            </span>
+      {step === 2 && !isRegistrationDone && (
+        <div className="flex-1 overflow-y-auto pr-1.5 space-y-4 custom-scrollbar my-1.5">
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs">
+            <div className="min-w-0">
+              <span className="text-slate-500 block text-[11px]">Registered Email from Step 1:</span>
+              <span className="font-bold text-slate-900 truncate block">{registrationData.email}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Edit</span>
+            </button>
           </div>
 
-          {/* Bordered Course Selection Container */}
-          <div
-            className={`border rounded-xl bg-white p-3 space-y-2.5 transition-all ${
-              errors.courses
-                ? 'border-red-400 ring-2 ring-red-100 bg-red-50/20'
-                : 'border-slate-200/90 shadow-sm'
-            }`}
-          >
-            {isLoadingCourses && availableCourses.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500 flex flex-col items-center justify-center gap-2">
-                <Loader2 className="w-5 h-5 animate-spin text-amber-600" />
-                <span>Loading available accredited courses...</span>
-              </div>
-            ) : availableCourses.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500">
-                No courses currently available. Please check back soon.
-              </div>
-            ) : (
-              availableCourses.map((course) => {
-                const isChecked = selectedCourses.some((c) => c.id === course.id);
-                return (
-                  <div
-                    key={course.id}
-                    onClick={() => handleToggleCourse(course)}
-                    className={`flex items-center justify-between p-3 rounded-xl cursor-pointer transition-all border ${
-                      isChecked
-                        ? 'bg-amber-50/70 border-amber-300/90 shadow-xs'
-                        : 'border-slate-100 hover:border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0 pr-3">
-                      <input
-                        type="checkbox"
-                        id={`course-${course.id}`}
-                        checked={isChecked}
-                        onChange={() => {}} // Controlled by container onClick
-                        className="w-4 h-4 rounded text-amber-500 border-slate-300 focus:ring-amber-500/30 focus:ring-offset-0 cursor-pointer accent-amber-500 shrink-0"
-                      />
-                      <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate select-none">
-                        {course.title}
-                      </span>
-                    </div>
-                    <span className="text-xs sm:text-sm font-bold text-slate-900 font-mono shrink-0 select-none">
-                      {formatPrice(course.fee, course.currency)}
-                    </span>
-                  </div>
-                );
-              })
-            )}
+          <div className="space-y-2">
+            <FormInput
+              label="Confirm Email Address"
+              type="email"
+              required
+              placeholder="Re-enter your email address to receive OTP"
+              icon={Mail}
+              value={confirmEmail}
+              onChange={handleConfirmEmailChange}
+              onPaste={(e) => {
+                e.preventDefault();
+                setConfirmEmailError('Please re-type your email address manually to confirm.');
+              }}
+              error={confirmEmailError || undefined}
+            />
+
+            <button
+              type="button"
+              onClick={handleSendOtp}
+              disabled={isSendingOtp || !confirmEmail.trim() || Boolean(confirmEmailError) || resendCooldown > 0}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#0A192F] hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-500 text-white font-bold text-xs transition-all cursor-pointer inline-flex items-center justify-center gap-2"
+            >
+              {isSendingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {resendCooldown > 0
+                  ? `Resend OTP in ${resendCooldown}s`
+                  : otpSent
+                  ? 'Resend Verification OTP'
+                  : 'Send Verification OTP'}
+              </span>
+            </button>
           </div>
 
-          {/* Dynamic Information Callout with Selected Count & Total */}
-          <div className="p-3 bg-amber-50/60 border border-amber-200/90 rounded-xl space-y-2">
-            <div className="flex items-center justify-between gap-3 text-xs text-slate-700">
-              <div className="flex items-center gap-2 min-w-0">
-                <Info className="w-4 h-4 text-amber-700 shrink-0" />
-                <span className="leading-snug text-[11px] sm:text-xs">
-                  Total amount will be updated based on your selected courses.
+          {otpSuccessMsg && !otpError && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2 text-xs text-emerald-800">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span>{otpSuccessMsg}</span>
+            </div>
+          )}
+
+          {otpError && (
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-rose-700">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{otpError}</span>
+            </div>
+          )}
+
+          {otpSent && (
+            <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold text-[#0A192F] flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-amber-600" />
+                  <span>Enter 6-Digit Email OTP</span>
+                </span>
+                <span className="text-[11px] font-medium text-slate-500">Valid for 10 mins</span>
+              </div>
+
+              <div className="grid grid-cols-6 gap-2">
+                {otpDigits.map((digit, index) => (
+                  <input
+                    key={index}
+                    ref={(el) => {
+                      otpInputRefs.current[index] = el;
+                    }}
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={digit}
+                    onChange={(e) => handleDigitChange(index, e.target.value)}
+                    onKeyDown={(e) => handleDigitKeyDown(index, e)}
+                    onPaste={handleDigitPaste}
+                    className="h-11 text-center text-base font-black font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500 text-[#0A192F]"
+                  />
+                ))}
+              </div>
+
+              <PrimaryButton
+                type="button"
+                onClick={() => handleVerifyAndComplete()}
+                isLoading={isVerifyingOtp || isCompletingRegistration}
+                disabled={otpDigits.join('').length !== 6 || isVerifyingOtp || isCompletingRegistration}
+              >
+                Verify OTP &amp; Create Account
+              </PrimaryButton>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* COMPLETION STATE: EMAIL SENT + AUTO-FILL LOGIN CTA */}
+      {/* ========================================================================= */}
+      {isRegistrationDone && demoCredential && (
+        <div className="flex-1 flex flex-col justify-center space-y-4 my-2">
+          <div className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-emerald-950">Email Verified &amp; Account Activated</h3>
+                <p className="text-xs text-emerald-800">
+                  We have sent your login email and temporary password to <strong>{demoCredential.email}</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-white border border-emerald-200/80 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 font-semibold">Login Email:</span>
+                <span className="font-mono font-bold text-slate-900">{demoCredential.email}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 font-semibold">Temporary Password:</span>
+                <span className="font-mono font-bold text-amber-700 inline-flex items-center gap-1">
+                  <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                  <span>{demoCredential.temporaryPassword}</span>
                 </span>
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1 border-t border-amber-200/70 text-xs">
-              <span className="font-semibold text-slate-700">
-                {selectedCourses.length} {selectedCourses.length === 1 ? 'course' : 'courses'} selected
-              </span>
-              <span className="font-extrabold text-navy-950 font-mono text-sm sm:text-base">
-                Total: {formatPrice(totalSelectedAmount, primaryCurrency)}
-              </span>
-            </div>
-          </div>
-
-          {/* Validation Error Message */}
-          {errors.courses && (
-            <p className="text-xs text-red-600 font-medium flex items-center gap-1.5 pt-0.5 animate-fadeIn">
-              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>{errors.courses}</span>
+            <p className="text-[11px] text-emerald-900/90 leading-relaxed">
+              Click below to go to the Login page with your email and temporary password auto-filled. Once signed in, you will enter your Student Dashboard where free course introductions are unlocked immediately.
             </p>
-          )}
-
-          {/* Step 2 Action Buttons: Back & Continue to Payment */}
-          <div className="pt-2 flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="px-5 h-12 rounded-xl border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-xs"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
-            </button>
-
-            <PrimaryButton type="submit" className="flex-1">
-              Continue to Payment
-            </PrimaryButton>
           </div>
-        </form>
+
+          <PrimaryButton type="button" onClick={handleProceedToAutoFilledLogin} showArrow>
+            Proceed to Login
+          </PrimaryButton>
+        </div>
       )}
 
       {/* Bottom Footer Flip Link */}
@@ -710,7 +843,7 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
         {onFlipToLogin ? (
           <button
             type="button"
-            onClick={onFlipToLogin}
+            onClick={() => onFlipToLogin()}
             className="font-bold text-amber-600 hover:text-amber-700 hover:underline transition-colors inline-flex items-center gap-1 cursor-pointer"
           >
             <span>Sign In</span>

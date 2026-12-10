@@ -7,11 +7,13 @@ import { VatAnimatedLogo } from '../common/VatAnimatedLogo';
 interface ProtectedRouteProps {
   children: React.ReactElement;
   allowedRoles?: ('ADMIN' | 'STUDENT' | 'PENDING_APPROVAL')[];
+  requireTempPassword?: boolean;
 }
 
 export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   children,
   allowedRoles,
+  requireTempPassword = false,
 }) => {
   const { user, token, isLoading } = useAuth();
   const location = useLocation();
@@ -72,6 +74,11 @@ export const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
       return <Navigate to="/admin/dashboard" replace />;
     }
     return <Navigate to="/dashboard" replace />;
+  }
+
+  // Temp-password-only route check (/change-password): block regular permanent-password users
+  if (requireTempPassword && !user.mustChangePassword && !user.isTemporaryPassword) {
+    return <Navigate to={user.role === 'ADMIN' ? '/admin/dashboard' : '/dashboard'} replace />;
   }
 
   return children;

@@ -30,7 +30,7 @@ const router = Router();
 
 // Public Routes (Accessible without authentication)
 router.get('/public', getPublicCourses);
-router.get('/public/:id/intro-stream', getPublicIntroStream);
+router.get('/public/:id/intro-stream', requireAuth, getPublicIntroStream);
 router.get('/public/:id', getPublicCourseById);
 
 // Student Enrolled & Available Course Hub (Authenticated)

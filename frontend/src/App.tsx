@@ -9,6 +9,7 @@ import { QuestionBankProvider } from './context/QuestionBankContext';
 import { CourseProvider } from './context/CourseContext';
 import { FinalExamProvider } from './context/FinalExamContext';
 import { ScrollToTop } from './components/common/ScrollToTop';
+import { ActivityGuardProvider } from './context/ActivityGuardContext';
 
 import { LandingPage } from './pages/public/LandingPage';
 import { CourseOverviewPage } from './pages/public/CourseOverview';
@@ -19,6 +20,7 @@ import { TermsConditionsPage } from './pages/student/TermsConditions';
 import { RefundPolicyPage } from './pages/student/RefundPolicy';
 import { PaymentPage } from './pages/student/Payment';
 import { ForgotPasswordPage } from './pages/student/ForgotPassword';
+import { ChangePasswordPage } from './pages/student/ChangePassword';
 import { DashboardPage } from './pages/student/Dashboard';
 import { MyCoursePage } from './pages/student/MyCourse';
 import { AssignmentsPage } from './pages/student/Assignments';
@@ -64,8 +66,9 @@ export const App: React.FC = () => {
               <QuestionBankProvider>
                 <FinalExamProvider>
                   <Router>
-                    <ScrollToTop />
-                    <Routes>
+                    <ActivityGuardProvider>
+                      <ScrollToTop />
+                      <Routes>
                       {/* Public Course Landing Page & Auth Routes */}
                       <Route path="/" element={<LandingPage />} />
                       <Route path="/landing" element={<LandingPage />} />
@@ -79,7 +82,30 @@ export const App: React.FC = () => {
                       <Route path="/refund-policy" element={<RefundPolicyPage />} />
                       <Route path="/refund-cancellation-policy" element={<RefundPolicyPage />} />
                       <Route path="/register/refund-policy" element={<RefundPolicyPage />} />
-                      <Route path="/payment" element={<PaymentPage />} />
+                      <Route
+                        path="/payment"
+                        element={
+                          <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
+                            <PaymentPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/payment/:courseId"
+                        element={
+                          <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
+                            <PaymentPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/change-password"
+                        element={
+                          <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']} requireTempPassword>
+                            <ChangePasswordPage />
+                          </ProtectedRoute>
+                        }
+                      />
                       <Route
                         path="/login"
                         element={
@@ -414,6 +440,7 @@ export const App: React.FC = () => {
                       {/* Default route opens Public Landing Page */}
                       <Route path="*" element={<Navigate to="/" replace />} />
                     </Routes>
+                    </ActivityGuardProvider>
                   </Router>
                 </FinalExamProvider>
               </QuestionBankProvider>

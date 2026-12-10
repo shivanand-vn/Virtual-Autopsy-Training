@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useDiscussions } from '../../context/DiscussionsContext';
+import { useCourse } from '../../context/CourseContext';
 import { DocumentPreview } from '../../components/discussions/DocumentPreview';
 import { DiscussionPostItem } from '../../components/discussions/DiscussionPostItem';
 import { CommentComposer } from '../../components/discussions/CommentComposer';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import {
   ArrowLeft,
+  ArrowRight,
   Pin,
   Lock,
   MessageSquare,
@@ -21,8 +23,49 @@ import {
 export const DiscussionDetail: React.FC = () => {
   const { discussionId } = useParams<{ discussionId: string }>();
   const navigate = useNavigate();
+  const { hasEnrolledCourses, availableCourses } = useCourse();
   const { discussions, addPost, addReply } = useDiscussions();
   const [copiedLink, setCopiedLink] = useState(false);
+
+  if (!hasEnrolledCourses) {
+    const targetCourseId = availableCourses[0]?.id;
+    return (
+      <DashboardLayout headerSubtitle="DISCUSSIONS">
+        <div className="bg-white rounded-3xl border border-slate-200/80 p-10 sm:p-12 text-center space-y-5 max-w-2xl mx-auto my-8 shadow-xs">
+          <div className="w-16 h-16 bg-amber-50 border border-amber-200 text-amber-700 rounded-2xl flex items-center justify-center mx-auto shadow-xs">
+            <Lock className="w-8 h-8" />
+          </div>
+          <span className="inline-flex items-center space-x-1.5 px-3 py-1 bg-slate-100 text-slate-700 font-bold text-xs rounded-full uppercase tracking-wider border border-slate-200">
+            <Lock className="w-3.5 h-3.5 text-slate-500" />
+            <span>Discussions Locked Until Payment</span>
+          </span>
+          <h1 className="text-2xl font-black text-[#0A192F]">
+            Enroll in a Course to View Discussion Threads
+          </h1>
+          <p className="text-sm text-slate-600 leading-relaxed max-w-md mx-auto">
+            Access to clinical discussion threads and faculty Q&amp;A opens automatically after course payment and enrollment.
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => navigate(targetCourseId ? `/payment/${targetCourseId}` : '/payment')}
+              className="px-6 py-3 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer inline-flex items-center space-x-2"
+            >
+              <span>View Course Payment &amp; Launch</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard')}
+              className="px-5 py-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+            >
+              Back to Dashboard
+            </button>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
 
   const discussion = discussions.find((d) => d.id === discussionId);
 

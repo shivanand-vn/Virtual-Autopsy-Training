@@ -182,7 +182,7 @@ export const CourseOverviewPage: React.FC = () => {
                     <span className="text-[10px] font-bold text-slate-400 uppercase">Duration</span>
                     <p className="text-xs font-black text-slate-900 flex items-center space-x-1.5">
                       <Clock className="w-3.5 h-3.5 text-amber-600" />
-                      <span>{course.duration || '16 Weeks'}</span>
+                      <span>{course.duration || '40Hrs'}</span>
                     </p>
                   </div>
 

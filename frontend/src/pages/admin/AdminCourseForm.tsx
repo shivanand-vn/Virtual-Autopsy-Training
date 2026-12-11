@@ -45,6 +45,26 @@ import {
   Globe
 } from 'lucide-react';
 
+type CourseDurationUnit = 'Hrs' | 'Days' | 'Months';
+
+function parseCourseDuration(raw?: string): { amount: string; unit: CourseDurationUnit } {
+  const clean = (raw || '').trim();
+  const match = clean.match(/^(\d+(?:\.\d+)?)\s*(hrs?|hours?|h|days?|d|months?|mo)?/i);
+  const amount = match?.[1] ? String(Number(match[1])) : '40';
+  const unitRaw = (match?.[2] || '').toLowerCase();
+  if (unitRaw.startsWith('d')) return { amount, unit: 'Days' };
+  if (unitRaw.startsWith('m')) return { amount, unit: 'Months' };
+  return { amount, unit: 'Hrs' };
+}
+
+function formatCourseDuration(amount: string, unit: CourseDurationUnit): string {
+  const parsed = Number(amount);
+  const safeNum = Number.isFinite(parsed) && parsed > 0 ? parsed : 40;
+  if (unit === 'Hrs') return `${safeNum}Hrs`;
+  if (unit === 'Days') return `${safeNum} ${safeNum === 1 ? 'Day' : 'Days'}`;
+  return `${safeNum} ${safeNum === 1 ? 'Month' : 'Months'}`;
+}
+
 export const AdminCourseForm: React.FC = () => {
   const navigate = useNavigate();
   const { courseId } = useParams<{ courseId?: string }>();
@@ -56,7 +76,9 @@ export const AdminCourseForm: React.FC = () => {
   const [courseName, setCourseName] = useState('');
   const [shortDescription, setShortDescription] = useState('');
   const [description, setDescription] = useState('');
-  const [duration, setDuration] = useState('6 Months');
+  const [durationValue, setDurationValue] = useState<string>('40');
+  const [durationUnit, setDurationUnit] = useState<CourseDurationUnit>('Hrs');
+  const [duration, setDuration] = useState('40Hrs');
   const [courseFee, setCourseFee] = useState<number>(750.0);
   const [isPublishedOnLanding, setIsPublishedOnLanding] = useState<boolean>(true);
   const [order, setOrder] = useState<number>(1);
@@ -695,11 +717,13 @@ export const AdminCourseForm: React.FC = () => {
         : existing.introType === 'document'
         ? 'document'
         : 'none';
+      const parsedDuration = parseCourseDuration(existing.duration || '40Hrs');
+      const resolvedDuration = existing.duration?.trim() || formatCourseDuration(parsedDuration.amount, parsedDuration.unit);
       const meta = {
         name: existing.name || existing.title || '',
         shortDescription: existing.shortDescription || '',
         description: existing.description || '',
-        duration: existing.duration || '6 Months',
+        duration: resolvedDuration,
         thumbnailUrl: existing.thumbnailUrl || existing.thumbnail || '',
         status: (existing.status?.toLowerCase() === 'draft' ? 'draft' : 'published') as 'draft' | 'published',
         fee: existing.fee !== undefined ? Number(existing.fee) : 750.0,
@@ -716,6 +740,8 @@ export const AdminCourseForm: React.FC = () => {
       setCourseName(meta.name);
       setShortDescription(meta.shortDescription);
       setDescription(meta.description);
+      setDurationValue(parsedDuration.amount);
+      setDurationUnit(parsedDuration.unit);
       setDuration(meta.duration);
       setCourseThumbnailUrl(meta.thumbnailUrl);
       setStatus(meta.status);
@@ -1538,6 +1564,12 @@ export const AdminCourseForm: React.FC = () => {
       return;
     }
 
+    const parsedDurNum = Number(durationValue);
+    if (!durationValue.trim() || !Number.isFinite(parsedDurNum) || parsedDurNum <= 0) {
+      setValidationError('Please enter a valid Course Duration greater than 0.');
+      return;
+    }
+
     if (modules.length === 0) {
       setValidationError('Please add at least 1 module to the course curriculum.');
       return;
@@ -1917,14 +1949,42 @@ export const AdminCourseForm: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#0A192F] mb-1.5">Course Duration</label>
-                  <input
-                    type="text"
-                    value={duration}
-                    onChange={(e) => setDuration(e.target.value)}
-                    placeholder="e.g. 6 Months"
-                    className="w-full text-xs p-3 rounded-xl bg-slate-50 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-amber-400 text-slate-800 font-semibold"
-                  />
+                  <label className="block text-xs font-bold text-[#0A192F] mb-1.5">Course Duration *</label>
+                  <div className="flex items-stretch rounded-xl bg-slate-50 border border-slate-200 focus-within:ring-2 focus-within:ring-amber-400 overflow-hidden">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={durationValue}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setDurationValue(raw);
+                        const num = Number(raw);
+                        if (raw.trim() && Number.isFinite(num) && num > 0) {
+                          setDuration(formatCourseDuration(raw, durationUnit));
+                        }
+                      }}
+                      placeholder="40"
+                      className="w-full text-xs px-3 py-3 bg-transparent focus:outline-none text-slate-800 font-semibold min-w-0"
+                    />
+                    <select
+                      aria-label="Course duration unit"
+                      value={durationUnit}
+                      onChange={(e) => {
+                        const nextUnit = e.target.value as CourseDurationUnit;
+                        setDurationUnit(nextUnit);
+                        setDuration(formatCourseDuration(durationValue, nextUnit));
+                      }}
+                      className="bg-white border-l border-slate-200 px-3 py-3 text-xs font-bold text-[#0A192F] focus:outline-none cursor-pointer shrink-0"
+                    >
+                      <option value="Hrs">Hrs</option>
+                      <option value="Days">Days</option>
+                      <option value="Months">Months</option>
+                    </select>
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-1">
+                    Preview: <span className="font-semibold text-slate-700">{duration || '40Hrs'}</span> (Hrs, Days, Months)
+                  </p>
                 </div>
 
                 <div>

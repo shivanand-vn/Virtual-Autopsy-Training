@@ -183,7 +183,7 @@ export const DashboardPage: React.FC = () => {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded">
-                              {ac.duration || '16 Weeks'}
+                              {ac.duration || '40Hrs'}
                             </span>
                             <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded">
                               CPD Accredited

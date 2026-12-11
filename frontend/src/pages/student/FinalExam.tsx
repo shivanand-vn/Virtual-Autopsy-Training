@@ -19,7 +19,9 @@ import {
   Layers,
   FileCheck,
   RefreshCw,
-  Bookmark
+  Bookmark,
+  ArrowRight,
+  BookOpen
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { useFinalExams } from '../../context/FinalExamContext';
@@ -32,7 +34,21 @@ type ExamStage = 'intro' | 'taking' | 'confirm_modal' | 'result';
 export const FinalExamPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { activeCourse } = useCourse();
+  const {
+    activeCourse,
+    myCourses,
+    availableCourses,
+    hasEnrolledCourses,
+    hasCompletedCourseLearnings,
+    completedTopicIds,
+  } = useCourse();
+
+  const enrolledCourse = myCourses.find((c) => c.id === activeCourse?.id) || myCourses[0] || null;
+  const enrolledTopics = enrolledCourse?.modules?.flatMap((m) => m.topics || []) || [];
+  const completedEnrolledTopicsCount = enrolledTopics.filter((t) => Boolean(completedTopicIds[t.id])).length;
+  const enrolledProgressPercent =
+    enrolledTopics.length > 0 ? Math.round((completedEnrolledTopicsCount / enrolledTopics.length) * 100) : 0;
+  const isExamLockedByLearning = !hasEnrolledCourses || !hasCompletedCourseLearnings;
   const {
     getPublishedExamByCourseId,
     finalExams,
@@ -327,6 +343,81 @@ export const FinalExamPage: React.FC = () => {
     }
   }, [examStage, timeRemaining, calculateResults]);
 
+  if (isExamLockedByLearning) {
+    const targetCourseId = availableCourses[0]?.id;
+    return (
+      <DashboardLayout headerTitle="Final Examination" headerSubtitle="FINAL EXAM">
+        <div className="bg-white rounded-3xl border border-slate-200/80 p-10 sm:p-12 text-center space-y-5 max-w-2xl mx-auto my-8 shadow-xs">
+          <div className="w-16 h-16 bg-amber-50 border border-amber-200 text-amber-700 rounded-2xl flex items-center justify-center mx-auto shadow-xs">
+            <Lock className="w-8 h-8" />
+          </div>
+          <span className="inline-flex items-center space-x-1.5 px-3 py-1 bg-slate-100 text-slate-700 font-bold text-xs rounded-full uppercase tracking-wider border border-slate-200">
+            <Lock className="w-3.5 h-3.5 text-slate-500" />
+            <span>Final Exam Locked</span>
+          </span>
+          <h1 className="text-2xl font-black text-[#0A192F]">
+            {hasEnrolledCourses
+              ? 'Complete All Course Learnings to Unlock'
+              : 'Enroll & Complete Course Learnings to Unlock'}
+          </h1>
+          <p className="text-sm text-slate-600 leading-relaxed max-w-md mx-auto">
+            {hasEnrolledCourses
+              ? `The proctored Final Examination opens automatically once you complete 100% of your course learning topics (${completedEnrolledTopicsCount} of ${enrolledTopics.length} completed).`
+              : 'You must complete course enrollment and finish all training modules before accessing the proctored Final Examination.'}
+          </p>
+
+          {hasEnrolledCourses && (
+            <div className="max-w-sm mx-auto bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-left">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                <span>Learning Progress</span>
+                <span className="text-amber-700 font-mono">{enrolledProgressPercent}%</span>
+              </div>
+              <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-amber-500 rounded-full transition-all duration-300"
+                  style={{ width: `${enrolledProgressPercent}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-500">
+                {completedEnrolledTopicsCount} / {enrolledTopics.length} Topics Completed
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            {hasEnrolledCourses ? (
+              <button
+                type="button"
+                onClick={() => navigate('/my-course')}
+                className="px-6 py-3 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer inline-flex items-center space-x-2"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Resume Course Learnings</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigate(targetCourseId ? `/payment/${targetCourseId}` : '/payment')}
+                className="px-6 py-3 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-black text-xs rounded-xl shadow-md transition-all cursor-pointer inline-flex items-center space-x-2"
+              >
+                <span>View Course Payment &amp; Launch</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard')}
+              className="px-5 py-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+            >
+              Back to Dashboard
+            </button>
+          </div>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
   if (!publishedExam) {
     return (
       <DashboardLayout headerTitle="Final Examination" headerSubtitle="FINAL EXAM">
@@ -348,7 +439,7 @@ export const FinalExamPage: React.FC = () => {
   }
 
   const handleStartExam = async () => {
-    if (isLocked || hasPassed || isExhausted) return;
+    if (isExamLockedByLearning || isLocked || hasPassed || isExhausted) return;
     setUserAnswers({});
     setMarkedForReview({});
     setVisitedQuestions({});

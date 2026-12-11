@@ -9,11 +9,13 @@ import {
   User,
   HelpCircle,
   LogOut,
+  Lock,
   X
 } from 'lucide-react';
 
 import { useDiscussions } from '../../context/DiscussionsContext';
 import { useAuth } from '../../context/AuthContext';
+import { useCourse } from '../../context/CourseContext';
 
 interface SidebarProps {
   isOpen?: boolean;
@@ -25,6 +27,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = true, onClose }) => {
   const navigate = useNavigate();
   const { discussions } = useDiscussions();
   const { logout } = useAuth();
+  const { hasEnrolledCourses, hasCompletedCourseLearnings } = useCourse();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -40,9 +43,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = true, onClose }) => {
   const studentNavItems = [
     { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
     { name: 'My Course', path: '/my-course', altPaths: ['/course'], icon: BookOpen },
-    { name: 'Final Exam', path: '/final-exam', altPaths: ['/exam'], icon: GraduationCap },
+    { name: 'Final Exam', path: '/final-exam', altPaths: ['/exam'], icon: GraduationCap, locked: !hasCompletedCourseLearnings },
     { name: 'Certificate', path: '/certificate', icon: Award },
-    { name: 'Discussions', path: '/discussions', icon: MessageSquare, badge: discussions.length > 0 ? String(discussions.length) : undefined },
+    {
+      name: 'Discussions',
+      path: '/discussions',
+      icon: MessageSquare,
+      locked: !hasEnrolledCourses,
+      badge: hasEnrolledCourses && discussions.length > 0 ? String(discussions.length) : undefined,
+    },
     { name: 'Profile', path: '/profile', icon: User },
     { name: 'Help & Support', path: '/help-support', altPaths: ['/support'], icon: HelpCircle },
   ];
@@ -118,19 +127,34 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen = true, onClose }) => {
                     }`}
                   >
                     <div className="flex items-center space-x-3">
-                      <Icon className={`w-5 h-5 ${active ? 'text-slate-950' : 'text-slate-400'}`} />
-                      <span>{item.name}</span>
+                      <Icon className={`w-5 h-5 ${active ? 'text-slate-950' : item.locked ? 'text-slate-300' : 'text-slate-400'}`} />
+                      <span className={item.locked && !active ? 'text-slate-400' : ''}>{item.name}</span>
                     </div>
-                    {item.badge && (
+                    {item.locked ? (
                       <span
-                        className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
-                          active
-                            ? 'bg-slate-950 text-amber-400'
-                            : 'bg-amber-100 text-amber-900'
+                        title={
+                          item.path === '/final-exam'
+                            ? 'Complete all course learnings to unlock Final Exam'
+                            : 'Complete course payment to unlock Discussions'
+                        }
+                        className={`inline-flex items-center justify-center p-1 rounded-md ${
+                          active ? 'bg-slate-950/15 text-slate-950' : 'bg-slate-100 text-slate-400'
                         }`}
                       >
-                        {item.badge}
+                        <Lock className="w-3.5 h-3.5" />
                       </span>
+                    ) : (
+                      item.badge && (
+                        <span
+                          className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
+                            active
+                              ? 'bg-slate-950 text-amber-400'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )
                     )}
                   </NavLink>
                 );

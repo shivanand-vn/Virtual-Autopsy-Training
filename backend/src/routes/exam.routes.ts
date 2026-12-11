@@ -15,7 +15,7 @@ const router = Router();
 
 // Public / Learner Exams
 router.get('/', optionalAuth, getAllExams);
-router.get('/:id', optionalAuth, getExamById);
+router.get('/:id', requireAuth, getExamById);
 
 // Public Certificate Verification
 router.get('/certificates/verify/:code', verifyCertificate);

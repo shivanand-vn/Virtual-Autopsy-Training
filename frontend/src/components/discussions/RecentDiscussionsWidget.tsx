@@ -1,10 +1,46 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { MessageSquare, ArrowRight, Pin, FileText } from 'lucide-react';
+import { MessageSquare, ArrowRight, Pin, FileText, Lock } from 'lucide-react';
 import { useDiscussions } from '../../context/DiscussionsContext';
+import { useCourse } from '../../context/CourseContext';
 
 export const RecentDiscussionsWidget: React.FC = () => {
   const { discussions } = useDiscussions();
+  const { hasEnrolledCourses } = useCourse();
+
+  if (!hasEnrolledCourses) {
+    return (
+      <div className="bg-white rounded-3xl border border-slate-200/80 p-6 shadow-xs space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-3">
+            <div className="p-2.5 bg-slate-100 rounded-2xl border border-slate-200 text-slate-400">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[#0A192F]">Course Discussions</h2>
+              <p className="text-xs text-slate-500">Locked until course payment</p>
+            </div>
+          </div>
+          <span className="inline-flex items-center space-x-1 text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200 px-2.5 py-1 rounded-full">
+            <Lock className="w-3 h-3 text-slate-500" />
+            <span>Locked</span>
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 border border-slate-200/70 rounded-2xl p-4">
+          Collaborate with faculty and cohort fellows in clinical case discussions once you complete course payment and enroll.
+        </p>
+
+        <Link
+          to="/discussions"
+          className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl text-xs font-bold transition-colors flex items-center justify-center space-x-2"
+        >
+          <Lock className="w-3.5 h-3.5 text-slate-500" />
+          <span>View Unlock Requirements</span>
+        </Link>
+      </div>
+    );
+  }
 
   // Pick top 3 discussions (pinned first, then most recent)
   const recentTopics = [...discussions]

@@ -18,6 +18,7 @@ export interface CourseContextType {
   availableCourses: Course[];
   publicCourses: Course[];
   hasEnrolledCourses: boolean;
+  hasCompletedCourseLearnings: boolean;
   activeCourse: Course;
   activeCourseId: string;
   setActiveCourseId: (courseId: string) => void;
@@ -506,6 +507,14 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, [refreshCourses, refreshAssignmentSubmissions]);
 
   const hasEnrolledCourses = myCourses.length > 0;
+
+  const enrolledCourseForProgress = myCourses.find((c) => c.id === activeCourseId) || myCourses[0];
+  const enrolledLearningTopics = enrolledCourseForProgress?.modules?.flatMap((m) => m.topics || []) || [];
+  const hasCompletedCourseLearnings = Boolean(
+    enrolledCourseForProgress &&
+      enrolledLearningTopics.length > 0 &&
+      enrolledLearningTopics.every((t) => Boolean(completedTopicIds[t.id]))
+  );
 
   const activeCourse =
     myCourses.find((c) => c.id === activeCourseId) ||
@@ -1389,6 +1398,7 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         availableCourses,
         publicCourses,
         hasEnrolledCourses,
+        hasCompletedCourseLearnings,
         activeCourse,
         activeCourseId,
         setActiveCourseId,

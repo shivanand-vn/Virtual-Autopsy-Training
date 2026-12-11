@@ -339,6 +339,14 @@ export async function startExamAttempt(req: Request, res: Response): Promise<voi
       return;
     }
 
+    if ((req as any).user?.role !== Role.ADMIN) {
+      const enrolledIds = await getEnrolledCourseIds(userId);
+      if (!enrolledIds.has(exam.courseId)) {
+        sendError(res, 'Final examination is locked until you enroll and complete all course learnings.', 403);
+        return;
+      }
+    }
+
     // Check past attempts
     const pastAttempts = await prisma.examAttempt.findMany({
       where: { userId, examId },
@@ -439,6 +447,14 @@ export async function submitExamAttempt(req: Request, res: Response): Promise<vo
     if (!attempt || attempt.userId !== userId) {
       sendError(res, 'Attempt not found or unauthorized', 404);
       return;
+    }
+
+    if ((req as any).user?.role !== Role.ADMIN && attempt.exam?.courseId) {
+      const enrolledIds = await getEnrolledCourseIds(userId);
+      if (!enrolledIds.has(attempt.exam.courseId)) {
+        sendError(res, 'Final examination submission requires active course enrollment.', 403);
+        return;
+      }
     }
 
     if (attempt.completedAt) {

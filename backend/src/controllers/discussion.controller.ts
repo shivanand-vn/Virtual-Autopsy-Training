@@ -2,9 +2,23 @@ import { Request, Response } from 'express';
 import { prisma } from '../config/prisma.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { Role } from '@prisma/client';
+import { getEnrolledCourseIds } from './course.controller.js';
+
+async function hasPaidDiscussionAccess(req: Request): Promise<boolean> {
+  const user = (req as any).user;
+  if (!user || !user.userId) return false;
+  if (user.role === Role.ADMIN) return true;
+  const enrolledIds = await getEnrolledCourseIds(user.userId);
+  return enrolledIds.size > 0;
+}
 
 export async function getDiscussions(req: Request, res: Response): Promise<void> {
   try {
+    if (!(await hasPaidDiscussionAccess(req))) {
+      sendError(res, 'Discussions are locked until you complete course payment and enrollment.', 403);
+      return;
+    }
+
     const moduleId = req.query.moduleId as string | undefined;
 
     const discussions = await prisma.discussion.findMany({
@@ -30,6 +44,11 @@ export async function getDiscussions(req: Request, res: Response): Promise<void>
 
 export async function getDiscussionById(req: Request, res: Response): Promise<void> {
   try {
+    if (!(await hasPaidDiscussionAccess(req))) {
+      sendError(res, 'Discussions are locked until you complete course payment and enrollment.', 403);
+      return;
+    }
+
     const id = req.params.id as string;
 
     const discussion = await prisma.discussion.findUnique({
@@ -59,6 +78,11 @@ export async function getDiscussionById(req: Request, res: Response): Promise<vo
 
 export async function createDiscussion(req: Request, res: Response): Promise<void> {
   try {
+    if (!(await hasPaidDiscussionAccess(req))) {
+      sendError(res, 'Discussions are locked until you complete course payment and enrollment.', 403);
+      return;
+    }
+
     const userId = (req as any).user.userId;
     const { title, content, moduleId } = req.body;
 
@@ -87,6 +111,11 @@ export async function createDiscussion(req: Request, res: Response): Promise<voi
 
 export async function replyDiscussion(req: Request, res: Response): Promise<void> {
   try {
+    if (!(await hasPaidDiscussionAccess(req))) {
+      sendError(res, 'Discussions are locked until you complete course payment and enrollment.', 403);
+      return;
+    }
+
     const discussionId = req.params.id as string;
     const userId = (req as any).user.userId;
     const { content } = req.body;

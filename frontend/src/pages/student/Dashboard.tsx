@@ -99,7 +99,7 @@ export const DashboardPage: React.FC = () => {
 
   const publishedExam = getPublishedExamByCourseId(activeCourse?.id) || finalExams.find(e => e.status === 'published');
   const examHistory = publishedExam ? getStudentExamHistory(publishedExam.id) : null;
-  const finalExamUnlocked = courseProgressPercent === 100;
+  const finalExamUnlocked = hasEnrolledCourses && allTopics.length > 0 && courseProgressPercent === 100;
   const finalExamPassed = Boolean(examHistory?.passed || studentExamResult?.passed);
   const finalExamSubmitted = Boolean((examHistory && examHistory.attemptsUsed > 0) || studentExamResult?.submitted);
   const finalExamScore = examHistory?.bestPercentage || studentExamResult?.scorePercentage || 0;
@@ -429,7 +429,7 @@ export const DashboardPage: React.FC = () => {
                   ? '3 attempts completed'
                   : finalExamUnlocked
                   ? `Set ${Math.min((examHistory?.attemptsUsed || 0) + 1, 3)} ready to take`
-                  : 'Complete course to unlock'}
+                  : 'Complete learnings to unlock'}
               </p>
             </div>
             <div

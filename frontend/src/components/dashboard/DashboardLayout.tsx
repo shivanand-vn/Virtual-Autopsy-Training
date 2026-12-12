@@ -40,7 +40,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       {/* Main Content Area */}
-      <div className="md:pl-72 flex flex-col min-h-screen transition-all duration-300">
+      <div className="md:pl-72 print:pl-0 flex flex-col min-h-screen transition-all duration-300">
         {/* Top Bar Header */}
         <DashboardHeader
           onMenuToggle={() => setSidebarOpen(!sidebarOpen)}

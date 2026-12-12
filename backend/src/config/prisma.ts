@@ -78,7 +78,7 @@ function createResilientPrismaClient() {
       $allModels: {
         async $allOperations({ model, operation, args, query }) {
           let attempts = 0;
-          const maxAttempts = 2; // Fail fast rather than stacking multiple 15-second timeouts
+          const maxAttempts = 3;
 
           while (true) {
             try {
@@ -87,11 +87,15 @@ function createResilientPrismaClient() {
               attempts++;
               const errMsg = String(error?.message || '');
               const errCode = String(error?.code || '');
+              const errName = String(error?.name || '');
 
               const isTransientConnectionError =
                 errCode === 'P1001' || // Can't reach database server
                 errCode === 'P1017' || // Server has closed the connection
                 errCode === 'P1002' || // Database server was reached but timed out
+                errName === 'PrismaClientInitializationError' ||
+                errMsg.includes("Can't reach database server") ||
+                errMsg.includes('timed out') ||
                 errMsg.includes('10054') ||
                 errMsg.includes('ConnectionReset') ||
                 errMsg.includes('Connection closed') ||
@@ -101,7 +105,7 @@ function createResilientPrismaClient() {
                 errMsg.includes('ECONNRESET');
 
               if (isTransientConnectionError && attempts < maxAttempts) {
-                const backoffMs = 300;
+                const backoffMs = 500;
                 console.warn(
                   `[Prisma Resilience] Reconnecting after transient DB issue on ${model}.${operation} (attempt ${attempts}/${maxAttempts}, retrying in ${backoffMs}ms)...`
                 );

@@ -100,14 +100,15 @@ const sanitizeCoursesForStorage = (courseList: Course[]): Course[] => {
   }));
 };
 
-const PUBLIC_COURSES_CACHE_KEY = 'vat_public_courses_cache_v4';
+const PUBLIC_COURSES_CACHE_KEY = 'vat_public_courses_cache_v5';
 
 export const getInitialPublicCourses = (): Course[] => {
   try {
-    // Purge legacy public course caches from before public intro separation
+    // Purge legacy public course caches
     localStorage.removeItem('vat_public_courses_cache_v1');
     localStorage.removeItem('vat_public_courses_cache_v2');
     localStorage.removeItem('vat_public_courses_cache_v3');
+    localStorage.removeItem('vat_public_courses_cache_v4');
     const cached = localStorage.getItem(PUBLIC_COURSES_CACHE_KEY);
     if (cached) {
       const parsed = JSON.parse(cached);
@@ -173,7 +174,7 @@ export const mapBackendCourseToFrontend = (bCourse: any): Course => {
     title: bCourse.title || bCourse.name || '',
     shortDescription: bCourse.shortDescription || '',
     description: bCourse.description || '',
-    duration: bCourse.duration || '16 Weeks',
+    duration: bCourse.duration || '40Hrs',
     thumbnail: bCourse.thumbnailUrl || bCourse.thumbnail || '',
     thumbnailUrl: bCourse.thumbnailUrl || bCourse.thumbnail || '',
     status: (bCourse.status?.toLowerCase() === 'draft' ? 'draft' : 'published'),
@@ -548,7 +549,7 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
       title: courseData.name || courseData.title || '',
       shortDescription: courseData.shortDescription || null,
       description: courseData.description,
-      duration: courseData.duration || '16 Weeks',
+      duration: courseData.duration || '40Hrs',
       thumbnailUrl: courseData.thumbnailUrl || courseData.thumbnail || null,
       status: courseData.status === 'draft' ? 'DRAFT' : 'PUBLISHED',
       fee: courseData.fee !== undefined ? Number(courseData.fee) : 750.0,

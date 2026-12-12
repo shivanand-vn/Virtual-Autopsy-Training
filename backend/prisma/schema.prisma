@@ -149,7 +149,7 @@ model Course {
   title                 String
   shortDescription      String?
   description           String
-  duration              String?          @default("16 Weeks")
+  duration              String?          @default("40Hrs")
   thumbnailUrl          String?
   status                CourseStatus     @default(PUBLISHED)
   fee                   Float            @default(750.00)

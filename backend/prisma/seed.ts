@@ -89,7 +89,7 @@ async function main() {
         title: courseTitle,
         shortDescription: 'Accredited masterclass on forensic cross-sectional imaging, virtual autopsy reconstruction, and medicolegal reporting.',
         description: 'An intensive online professional training program designed for forensic pathologists, radiologists, and medicolegal death investigators. Learn state-of-the-art PMCT scanning protocols, traumatology analysis, post-mortem CT angiography (PMCTA), and 3D virtual reconstructions for court testimony.',
-        duration: '16 Weeks',
+        duration: '40Hrs',
         status: CourseStatus.PUBLISHED,
         order: 1,
       },

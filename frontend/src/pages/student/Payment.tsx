@@ -32,8 +32,8 @@ export const PaymentPage: React.FC = () => {
     : `${currencySymbol}${courseFee.toFixed(2)}`;
 
   const formatLaunchDuration = (raw?: string) => {
-    if (!raw || !raw.trim()) return '6 months';
-    return raw.trim().toLowerCase();
+    if (!raw || !raw.trim()) return '40Hrs';
+    return raw.trim();
   };
 
   return (

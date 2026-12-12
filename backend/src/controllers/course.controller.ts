@@ -592,7 +592,7 @@ export async function createCourse(req: Request, res: Response): Promise<void> {
         title,
         shortDescription: shortDescription || null,
         description,
-        duration: duration || '16 Weeks',
+        duration: duration || '40Hrs',
         thumbnailUrl: thumbnailUrl || null,
         status: status === 'DRAFT' ? CourseStatus.DRAFT : CourseStatus.PUBLISHED,
         fee: fee !== undefined && !isNaN(Number(fee)) ? Number(fee) : 750.0,

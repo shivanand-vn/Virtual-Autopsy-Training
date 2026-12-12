@@ -566,7 +566,7 @@ export async function verifyCertificate(req: Request, res: Response): Promise<vo
       where: { certificateCode: code },
       include: {
         user: { select: { fullName: true, email: true } },
-        course: { select: { title: true } },
+        course: { select: { title: true, duration: true } },
       },
     });
 
@@ -582,6 +582,7 @@ export async function verifyCertificate(req: Request, res: Response): Promise<vo
         code: cert.certificateCode,
         recipient: cert.recipientName,
         course: cert.courseTitle,
+        duration: cert.course?.duration || '40Hrs',
         issueDate: cert.issueDate,
         status: cert.status,
       },

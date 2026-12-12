@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { AdminSidebar } from './AdminSidebar';
 import { AdminHeader } from './AdminHeader';
+import { SecurityNoticeModal } from '../auth/SecurityNoticeModal';
+import { useTempPasswordNotice } from '../../hooks/useTempPasswordNotice';
 
 interface AdminLayoutProps {
   children?: React.ReactNode;
@@ -14,9 +16,18 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   subtitle,
 }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { showSecurityModal, handleSkip, handleRemindLater, handleDoItNow } =
+    useTempPasswordNotice();
 
   return (
     <div className="min-h-screen bg-slate-100/70 font-sans text-slate-800 antialiased">
+      <SecurityNoticeModal
+        isOpen={showSecurityModal}
+        onSkip={handleSkip}
+        onRemindLater={handleRemindLater}
+        onDoItNow={handleDoItNow}
+      />
+
       {/* Mobile Drawer Backdrop */}
       {sidebarOpen && (
         <div

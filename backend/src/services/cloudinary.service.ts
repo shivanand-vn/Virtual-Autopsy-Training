@@ -3,6 +3,14 @@ import { env } from '../config/env.js';
 
 let isConfigured = false;
 
+function hasCloudinaryCredentials(): boolean {
+  return Boolean(
+    (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET) ||
+      env.CLOUDINARY_URL ||
+      process.env.CLOUDINARY_URL
+  );
+}
+
 function configureCloudinary() {
   if (!isConfigured) {
     if (env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET) {
@@ -12,6 +20,12 @@ function configureCloudinary() {
         api_secret: env.CLOUDINARY_API_SECRET,
         secure: true,
         timeout: 600000, // 10 minutes timeout for media processing
+      });
+      isConfigured = true;
+    } else if (env.CLOUDINARY_URL || process.env.CLOUDINARY_URL) {
+      cloudinary.config({
+        secure: true,
+        timeout: 600000,
       });
       isConfigured = true;
     } else {
@@ -169,6 +183,100 @@ export async function verifyCloudinaryConnection(): Promise<{
   } catch (err: any) {
     return { connected: false, cloudName: env.CLOUDINARY_CLOUD_NAME, error: err?.message || 'Ping failed' };
   }
+}
+
+export async function fetchFromCloudinary(
+  urlOrPublicId: string
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  if (!urlOrPublicId) return null;
+
+  const isPdfUrl = urlOrPublicId.toLowerCase().includes('.pdf');
+
+  const tryFetchUrl = async (
+    targetUrl: string,
+    maxAttempts = 1
+  ): Promise<{ buffer: Buffer; contentType: string } | null> => {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 12000);
+      try {
+        const upstream = await fetch(targetUrl, { signal: controller.signal });
+        clearTimeout(timeoutId);
+
+        if (!upstream.ok) {
+          // Retry transient 5xx responses, fail fast on 401/403/404
+          if (upstream.status >= 500 && attempt + 1 < maxAttempts) {
+            continue;
+          }
+          return null;
+        }
+
+        const arrayBuf = await upstream.arrayBuffer();
+        const buffer = Buffer.from(arrayBuf);
+        if (buffer.length === 0) return null;
+
+        let contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+        const isPdfMagic = buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+        if (isPdfMagic || isPdfUrl) {
+          contentType = 'application/pdf';
+        }
+
+        return { buffer, contentType };
+      } catch (err: any) {
+        clearTimeout(timeoutId);
+        if (attempt + 1 >= maxAttempts) {
+          console.warn('[Cloudinary] Fetch attempt failed:', err?.cause?.code || err?.message || err);
+        }
+      }
+    }
+    return null;
+  };
+
+  // 1. Fast direct CDN attempt when delivery permissions allow direct download
+  if (urlOrPublicId.startsWith('http://') || urlOrPublicId.startsWith('https://')) {
+    const direct = await tryFetchUrl(urlOrPublicId, 1);
+    if (direct) return direct;
+  }
+
+  // 2. Authenticated Cloudinary API private_download_url bypasses strict raw/PDF CDN blocks
+  if (!hasCloudinaryCredentials()) {
+    return null;
+  }
+
+  configureCloudinary();
+
+  const prefersRaw = urlOrPublicId.includes('/raw/upload/') || isPdfUrl;
+  const resourceTypes: Array<'raw' | 'image'> = prefersRaw ? ['raw', 'image'] : ['image', 'raw'];
+  const pubIdWithExt = extractPublicId(urlOrPublicId, true);
+  const pubIdNoExt = extractPublicId(urlOrPublicId, false);
+  const extMatch = urlOrPublicId.split('?')[0].match(/\.([a-zA-Z0-9]+)$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : isPdfUrl ? 'pdf' : '';
+
+  const candidates: Array<{ publicId: string; format: string; resourceType: 'raw' | 'image' }> = [];
+  for (const rt of resourceTypes) {
+    if (rt === 'raw') {
+      if (pubIdWithExt) candidates.push({ publicId: pubIdWithExt, format: '', resourceType: 'raw' });
+      if (pubIdNoExt && ext) candidates.push({ publicId: pubIdNoExt, format: ext, resourceType: 'raw' });
+    } else {
+      if (pubIdNoExt) candidates.push({ publicId: pubIdNoExt, format: ext, resourceType: 'image' });
+      if (pubIdWithExt) candidates.push({ publicId: pubIdWithExt, format: '', resourceType: 'image' });
+    }
+  }
+
+  for (const cand of candidates) {
+    try {
+      const privUrl = cloudinary.utils.private_download_url(cand.publicId, cand.format, {
+        resource_type: cand.resourceType,
+        type: 'upload',
+      });
+      const fetched = await tryFetchUrl(privUrl, 2);
+      if (fetched) return fetched;
+    } catch {
+      // Continue trying next candidate
+    }
+  }
+
+  return null;
 }
 
 export async function deleteFromCloudinary(

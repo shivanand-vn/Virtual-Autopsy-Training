@@ -57,8 +57,12 @@ export const ChangePasswordPage: React.FC = () => {
         completeInitialPasswordChange(nextToken, res.data?.user);
       }
       setIsSuccess(true);
+      const targetHome =
+        res.data?.user?.role === 'ADMIN' || user?.role === 'ADMIN'
+          ? '/admin/dashboard'
+          : '/dashboard';
       setTimeout(() => {
-        navigate('/dashboard', { replace: true });
+        navigate(targetHome, { replace: true });
       }, 1200);
     } catch (err: any) {
       setError(sanitizeErrorMessage(err?.message, 'Could not update password. Please verify your temporary password.'));
@@ -86,7 +90,7 @@ export const ChangePasswordPage: React.FC = () => {
 
           <div className="flex items-center space-x-2">
             <Link
-              to="/dashboard"
+              to={user?.role === 'ADMIN' ? '/admin/dashboard' : '/dashboard'}
               className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 inline-flex items-center space-x-1.5 transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />

@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { prisma } from '../config/prisma.js';
 import { sendSuccess, sendError } from '../utils/response.js';
 import { AuthRequest } from '../middlewares/auth.middleware.js';
+import { streamCvDocumentResponse } from '../utils/cvStream.js';
 
 /**
  * GET /api/users
@@ -294,28 +295,12 @@ export async function getUserCv(req: AuthRequest, res: Response): Promise<void> 
       return;
     }
 
-    const cvUrl = user.application?.cvFileUrl;
-    if (!cvUrl || !cvUrl.trim()) {
-      sendError(res, 'No CV document has been uploaded for this candidate.', 404);
-      return;
-    }
-
-    const upstreamRes = await fetch(cvUrl);
-    if (!upstreamRes.ok) {
-      console.error(`[getUserCv] Upstream storage fetch failed (${upstreamRes.status}) for: ${cvUrl}`);
-      sendError(res, 'Unable to retrieve CV document from storage.', 502);
-      return;
-    }
-
-    const cleanCandidateName = (user.fullName || 'Candidate').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const buffer = Buffer.from(await upstreamRes.arrayBuffer());
-
-    res.removeHeader('X-Frame-Options');
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${cleanCandidateName}_Curriculum_Vitae.pdf"`);
-    res.setHeader('Cache-Control', 'private, max-age=3600');
-    res.send(buffer);
+    await streamCvDocumentResponse(
+      res,
+      user.application?.cvFileUrl,
+      user.fullName || 'Candidate',
+      'No CV document has been uploaded for this candidate.'
+    );
   } catch (error: any) {
     console.error('[getUserCv] Error serving CV:', error);
     sendError(res, 'Failed to load CV document', 500);

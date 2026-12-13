@@ -239,16 +239,22 @@ export const AdminUsersPage: React.FC = () => {
     setIsPdfLoading(true);
     setPdfLoadError(null);
 
+    const token = getAuthToken();
     const streamUrl = getCvStreamUrl(viewingCvUser.id, viewingCvUser.cvUrl);
 
-    fetch(streamUrl)
-      .then((res) => {
+    fetch(streamUrl, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      credentials: 'include',
+    })
+      .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to load candidate CV`);
-        return res.blob();
+        const contentType = res.headers.get('content-type') || 'application/pdf';
+        const blob = await res.blob();
+        return { blob, contentType };
       })
-      .then((blob) => {
+      .then(({ blob, contentType }) => {
         if (!isCancelled) {
-          const pdfBlob = new Blob([blob], { type: 'application/pdf' });
+          const pdfBlob = new Blob([blob], { type: contentType });
           const url = URL.createObjectURL(pdfBlob);
           setCvBlobUrl((prev) => {
             if (prev) URL.revokeObjectURL(prev);

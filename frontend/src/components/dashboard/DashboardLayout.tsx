@@ -4,6 +4,10 @@ import { Sidebar } from './Sidebar';
 import { DashboardHeader } from './DashboardHeader';
 import { SecurityNoticeModal } from '../auth/SecurityNoticeModal';
 import { useAuth } from '../../context/AuthContext';
+import { Sidebar } from './Sidebar';
+import { DashboardHeader } from './DashboardHeader';
+import { SecurityNoticeModal } from '../auth/SecurityNoticeModal';
+import { useTempPasswordNotice } from '../../hooks/useTempPasswordNotice';
 
 interface DashboardLayoutProps {
   children?: React.ReactNode;
@@ -35,6 +39,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     dismissTempPasswordNotice();
     navigate('/change-password');
   };
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { showSecurityModal, handleSkip, handleRemindLater, handleDoItNow } =
+    useTempPasswordNotice();
 
   return (
     <div className="min-h-screen bg-slate-100/70 font-sans text-slate-800 antialiased">
@@ -56,7 +63,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       {/* Main Content Area */}
-      <div className="md:pl-72 flex flex-col min-h-screen transition-all duration-300">
+      <div className="md:pl-72 print:pl-0 flex flex-col min-h-screen transition-all duration-300">
         {/* Top Bar Header */}
         <DashboardHeader
           onMenuToggle={() => setSidebarOpen(!sidebarOpen)}

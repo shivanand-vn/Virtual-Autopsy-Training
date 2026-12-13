@@ -1,5 +1,5 @@
-import { uploadToR2 } from './r2.service.js';
-import { uploadToCloudinary, deleteFromCloudinary } from './cloudinary.service.js';
+import { uploadToR2, getObjectStream } from './r2.service.js';
+import { uploadToCloudinary, deleteFromCloudinary, fetchFromCloudinary } from './cloudinary.service.js';
 import { env } from '../config/env.js';
 
 /**
@@ -52,4 +52,67 @@ export async function deleteDocument(fileUrlOrKey: string): Promise<boolean> {
   }
 
   return false;
+}
+
+/**
+ * Retrieves a stored document buffer from Cloudinary (using authenticated download
+ * fallback when CDN PDF restrictions return 401), Cloudflare R2, or an external HTTP URL.
+ */
+export async function fetchStoredDocument(
+  fileUrl: string
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  if (!fileUrl || !fileUrl.trim()) return null;
+  const trimmed = fileUrl.trim();
+
+  // 1. Cloudinary assets (handles direct CDN and signed private_download_url fallback)
+  if (trimmed.includes('cloudinary.com')) {
+    return await fetchFromCloudinary(trimmed);
+  }
+
+  // 2. Cloudflare R2 relative key path (/api/files/<key>)
+  if (trimmed.startsWith('/api/files/')) {
+    try {
+      const key = decodeURIComponent(trimmed.replace(/^\/api\/files\//, ''));
+      const obj = await getObjectStream(key);
+      if (!obj.Body) return null;
+      const chunks: Buffer[] = [];
+      for await (const chunk of obj.Body as AsyncIterable<Uint8Array | string>) {
+        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk));
+      }
+      const buffer = Buffer.concat(chunks);
+      const isPdfMagic = buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+      return {
+        buffer,
+        contentType: isPdfMagic || trimmed.toLowerCase().includes('.pdf')
+          ? 'application/pdf'
+          : (obj.ContentType || 'application/octet-stream'),
+      };
+    } catch (err) {
+      console.error('[fetchStoredDocument] Failed to stream R2 object:', err);
+      return null;
+    }
+  }
+
+  // 3. Generic HTTP(S) URL
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
+      const res = await fetch(trimmed, { signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (!res.ok) return null;
+      const buffer = Buffer.from(await res.arrayBuffer());
+      const isPdfMagic = buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+      return {
+        buffer,
+        contentType: isPdfMagic || trimmed.toLowerCase().includes('.pdf')
+          ? 'application/pdf'
+          : (res.headers.get('content-type') || 'application/octet-stream'),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }

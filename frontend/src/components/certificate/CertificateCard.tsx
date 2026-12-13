@@ -1,41 +1,66 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Award, Download, CheckCircle2, ArrowRight, RotateCcw, PartyPopper, X, Clock } from 'lucide-react';
+import { Award, Download, CheckCircle2, ArrowRight, RotateCcw, PartyPopper, X, ShieldCheck, Clock, BookOpen } from 'lucide-react';
 import { useCourse } from '../../context/CourseContext';
 import { useFinalExams } from '../../context/FinalExamContext';
 import { useRegistrationFlow } from '../../context/RegistrationFlowContext';
+import { useAuth } from '../../context/AuthContext';
+import type { Course } from '../../types/course';
 
 interface CertificateCardProps {
+  course?: Course;
   className?: string;
   showDetails?: boolean;
 }
 
-export const CertificateCard: React.FC<CertificateCardProps> = ({ className = '', showDetails = true }) => {
+function buildVerificationCode(seedInput: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < seedInput.length; i++) {
+    hash ^= seedInput.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const suffix = Math.abs(hash).toString(36).toUpperCase().slice(0, 6).padStart(6, '0');
+  return `VA-CERT-${suffix}`;
+}
+
+export const CertificateCard: React.FC<CertificateCardProps> = ({
+  course,
+  className = '',
+  showDetails = true,
+}) => {
   const navigate = useNavigate();
-  const { activeCourse, completedTopicIds } = useCourse();
-  const { studentExamResult } = useFinalExams();
+  const { user } = useAuth();
+  const { activeCourse, myCourses, hasEnrolledCourses, completedTopicIds } = useCourse();
+  const { getPublishedExamByCourseId, getStudentExamHistory, studentExamResult } = useFinalExams();
   const { registrationData } = useRegistrationFlow();
 
   const [showSuccessCard, setShowSuccessCard] = useState<boolean>(false);
 
+  const targetCourse =
+    course || myCourses.find((c) => c.id === activeCourse?.id) || myCourses[0] || activeCourse;
+
+  const isEnrolledInTargetCourse = Boolean(
+    hasEnrolledCourses && targetCourse && myCourses.some((mc) => mc.id === targetCourse.id)
+  );
+
   const handleDownloadPdf = () => {
     try {
-      const sessionKey = 'vat_certificate_download_congrats_shown';
-      const alreadyShown = sessionStorage.getItem(sessionKey) === 'true';
+      const storageKey = `vat_certificate_download_congrats_${targetCourse?.id || 'default'}`;
+      const alreadyShown = sessionStorage.getItem(storageKey) === 'true';
 
       if (!alreadyShown) {
         const onAfterPrint = () => {
           setShowSuccessCard(true);
-          sessionStorage.setItem(sessionKey, 'true');
+          sessionStorage.setItem(storageKey, 'true');
           window.removeEventListener('afterprint', onAfterPrint);
         };
         window.addEventListener('afterprint', onAfterPrint);
 
         // Fallback in case afterprint does not fire in specific browser environments
         setTimeout(() => {
-          if (!sessionStorage.getItem(sessionKey)) {
+          if (!sessionStorage.getItem(storageKey)) {
             setShowSuccessCard(true);
-            sessionStorage.setItem(sessionKey, 'true');
+            sessionStorage.setItem(storageKey, 'true');
           }
         }, 1200);
       }
@@ -46,29 +71,71 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({ className = ''
     }
   };
 
-  const allTopics = activeCourse?.modules.flatMap((m) => m.topics) || [];
+  const modules = targetCourse?.modules || [];
+  const allTopics = modules.flatMap((m) => m.topics || []);
   const completedTopicsCount = allTopics.filter((t) => Boolean(completedTopicIds[t.id])).length;
-  const courseProgressPercent = allTopics.length > 0 ? Math.round((completedTopicsCount / allTopics.length) * 100) : 0;
-  const courseCompleted = allTopics.length > 0 && completedTopicsCount === allTopics.length;
+  const courseProgressPercent =
+    isEnrolledInTargetCourse && allTopics.length > 0
+      ? Math.round((completedTopicsCount / allTopics.length) * 100)
+      : 0;
+  const courseCompleted =
+    isEnrolledInTargetCourse && allTopics.length > 0 && completedTopicsCount === allTopics.length;
 
-  const finalExamSubmitted = Boolean(studentExamResult?.submitted);
-  const finalExamScore = studentExamResult?.scorePercentage ?? 0;
-  const finalExamPassed = Boolean(studentExamResult?.passed);
+  // Resolve exam results per course cleanly
+  const publishedExam = targetCourse?.id ? getPublishedExamByCourseId(targetCourse.id) : undefined;
+  const examHistory = publishedExam ? getStudentExamHistory(publishedExam.id) : null;
+  const hasHistoryForCourse = Boolean(examHistory && examHistory.attemptsUsed > 0);
+  const useSingleCourseFallback = !hasHistoryForCourse && myCourses.length <= 1;
+
+  const finalExamSubmitted = hasHistoryForCourse
+    ? true
+    : useSingleCourseFallback && Boolean(studentExamResult?.submitted);
+  const finalExamScore = hasHistoryForCourse
+    ? examHistory?.bestPercentage ?? 0
+    : useSingleCourseFallback
+    ? studentExamResult?.scorePercentage ?? 0
+    : 0;
+  const finalExamPassed = hasHistoryForCourse
+    ? Boolean(examHistory?.passed)
+    : useSingleCourseFallback && Boolean(studentExamResult?.passed);
 
   // Core Certificate Unlock Formula:
-  // certificateUnlocked = courseCompleted && finalExamSubmitted && finalExamScore >= 70
-  const certificateUnlocked = courseCompleted && finalExamSubmitted && finalExamPassed;
+  // certificateUnlocked = enrolled && courseCompleted && finalExamSubmitted && finalExamPassed
+  const certificateUnlocked =
+    isEnrolledInTargetCourse && courseCompleted && finalExamSubmitted && finalExamPassed;
 
-  const recipientName = registrationData.fullName || 'Registered Pathologist';
-  const courseTitle = activeCourse?.name || 'Virtual Autopsy Fellowship';
+  const recipientName = user?.fullName || registrationData.fullName || 'Fellow Scholar';
+  const recipientAffiliation = user?.organization || user?.title || '';
+  const courseTitle = targetCourse?.title || targetCourse?.name || 'Online Training Course';
+  const courseDuration = targetCourse?.duration || '40Hrs';
+  const cmeCreditsTotal = modules.reduce((acc, m) => acc + (m.cmeCredits || 0), 0);
 
-  // Determine Exact 6 Certificate States
+  const issueDateText = useMemo(() => {
+    const rawDate =
+      (hasHistoryForCourse && examHistory?.attempts?.[examHistory.attempts.length - 1]?.timestamp) ||
+      (useSingleCourseFallback ? studentExamResult?.submittedAt : undefined);
+    const dt = rawDate ? new Date(rawDate) : new Date();
+    return Number.isNaN(dt.getTime())
+      ? new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+      : dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  }, [hasHistoryForCourse, examHistory, useSingleCourseFallback, studentExamResult?.submittedAt]);
+
+  const verificationCode = useMemo(
+    () => buildVerificationCode(`${user?.id || recipientName}:${targetCourse?.id || courseTitle}`),
+    [user?.id, recipientName, targetCourse?.id, courseTitle]
+  );
+
+  // Determine Exact Certificate State
   let stateBadgeText = '';
   let stateInstructionText = '';
   let stateBadgeStyle = '';
   let actionButton: React.ReactNode = null;
 
-  if (courseProgressPercent === 0) {
+  if (!isEnrolledInTargetCourse) {
+    stateBadgeText = 'Certificate Locked';
+    stateInstructionText = 'Enroll and complete all course requirements to unlock your certificate';
+    stateBadgeStyle = 'bg-slate-800 text-slate-200 border border-slate-700';
+  } else if (courseProgressPercent === 0) {
     // STATE 1 — COURSE NOT STARTED
     stateBadgeText = 'Certificate Locked';
     stateInstructionText = 'Complete the course to unlock your certificate';
@@ -106,20 +173,15 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({ className = ''
         <span>Retake Final Exam</span>
       </button>
     );
-  } else if (certificateUnlocked && finalExamScore === 70) {
-    // STATE 5 — FINAL EXAM SUBMITTED, SCORE === 70%
-    stateBadgeText = 'Certificate Unlocked';
-    stateInstructionText = 'Final Exam Score: 70%';
-    stateBadgeStyle = 'bg-emerald-100 text-emerald-800 border border-emerald-300';
-  } else if (certificateUnlocked && finalExamScore > 70) {
-    // STATE 6 — FINAL EXAM SUBMITTED, SCORE > 70%
+  } else if (certificateUnlocked) {
+    // STATE 5 & 6 — FINAL EXAM SUBMITTED & PASSED (>= 70%)
     stateBadgeText = 'Certificate Unlocked';
     stateInstructionText = `Final Exam Score: ${finalExamScore}%`;
     stateBadgeStyle = 'bg-emerald-100 text-emerald-800 border border-emerald-300';
   }
 
   return (
-    <div className={`relative overflow-hidden bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-10 shadow-lg ${className}`}>
+    <div className={`relative overflow-hidden bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-10 shadow-lg print:shadow-none print:border-2 print:border-amber-400 print:p-10 ${className}`}>
       {/* Background Certificate Preview Container (Blurred underneath when locked) */}
       <div className={`space-y-6 text-center transition-all duration-300 ${!certificateUnlocked ? 'filter blur-md select-none opacity-40 pointer-events-none' : ''}`}>
         <div className="w-20 h-20 bg-amber-100 border border-amber-300 text-amber-800 rounded-3xl flex items-center justify-center mx-auto shadow-sm">
@@ -130,34 +192,67 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({ className = ''
           <span className="inline-block px-3.5 py-1 bg-amber-50 text-amber-900 border border-amber-300 font-extrabold text-[11px] rounded-full uppercase tracking-wider">
             Official Certificate of Academic Accreditation
           </span>
-          <h2 className="text-2xl font-black text-[#0A192F]">
-            Virtual Autopsy Fellowship Accreditation
+          <h2 className="text-2xl sm:text-3xl font-black text-[#0A192F]">
+            {courseTitle}
           </h2>
-          <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed">
-            This certifies that <strong className="text-slate-950 font-bold">{recipientName}</strong> has successfully completed all required training modules, case assessments, and the proctored final examination for:
+          <p className="text-xs sm:text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
+            This certifies that <strong className="text-slate-950 font-bold">{recipientName}</strong>
+            {recipientAffiliation ? ` (${recipientAffiliation})` : ''} has successfully completed all required training modules, coursework assessments, and the proctored final examination for:
           </p>
         </div>
 
-        <div className="p-5 bg-slate-50 border border-slate-200 rounded-2xl max-w-lg mx-auto text-center space-y-1">
-          <p className="text-base font-extrabold text-[#0A192F]">{courseTitle}</p>
-          <p className="text-xs text-amber-800 font-bold">RCPath & ISFRI Forensic Accreditation Standard</p>
+        <div className="p-5 sm:p-6 bg-slate-50 border border-slate-200 rounded-2xl max-w-xl mx-auto text-center space-y-3">
+          <p className="text-base sm:text-lg font-extrabold text-[#0A192F]">{courseTitle}</p>
+
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-slate-600">
+            <span className="inline-flex items-center space-x-1.5 font-semibold text-slate-700">
+              <Clock className="w-3.5 h-3.5 text-amber-600" />
+              <span>Duration: <strong className="text-[#0A192F]">{courseDuration}</strong></span>
+            </span>
+            <span className="text-slate-300">•</span>
+            <span className="inline-flex items-center space-x-1.5 font-semibold text-slate-700">
+              <BookOpen className="w-3.5 h-3.5 text-amber-600" />
+              <span>
+                <strong className="text-[#0A192F]">{modules.length}</strong> Modules
+                {cmeCreditsTotal > 0 ? ` (${cmeCreditsTotal} CME Pts)` : ''}
+              </span>
+            </span>
+            {finalExamScore > 0 && (
+              <>
+                <span className="text-slate-300">•</span>
+                <span className="font-bold text-emerald-700">
+                  Final Score: {finalExamScore}%
+                </span>
+              </>
+            )}
+          </div>
+
+          <p className="text-xs text-amber-800 font-bold pt-1">
+            Virtual Autopsy Global Solutions • Accredited Training Standard
+          </p>
         </div>
 
         {showDetails && (
-          <div className="flex flex-wrap items-center justify-center gap-6 text-xs text-slate-500 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-500 pt-3 border-t border-slate-100">
             <div>
               <span className="font-bold text-slate-700">Issued to:</span> {recipientName}
             </div>
             <div>
-              <span className="font-bold text-slate-700">Verification ID:</span> VA-ACCRED-{Math.abs((recipientName.length + courseTitle.length) * 887)}
+              <span className="font-bold text-slate-700">Course Duration:</span> {courseDuration}
+            </div>
+            <div>
+              <span className="font-bold text-slate-700">Issue Date:</span> {issueDateText}
+            </div>
+            <div>
+              <span className="font-bold text-slate-700">Verification ID:</span> {verificationCode}
             </div>
           </div>
         )}
       </div>
 
-      {/* OVERLAY LOCKED SCREEN FOR STATES 1, 2, 3, 4 */}
+      {/* OVERLAY LOCKED SCREEN FOR LOCKED STATES */}
       {!certificateUnlocked && (
-        <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] flex flex-col items-center justify-center p-6 text-center z-10 rounded-3xl">
+        <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px] flex flex-col items-center justify-center p-6 text-center z-10 rounded-3xl print:hidden">
           <div className="px-5 py-2.5 bg-slate-900/90 border border-amber-500/40 rounded-2xl flex items-center justify-center shadow-xl mb-3">
             <img
               src="/logo.png"
@@ -178,9 +273,9 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({ className = ''
         </div>
       )}
 
-      {/* PROMINENT DOWNLOAD CERTIFICATE PDF BUTTON (RENDERED ONLY WHEN UNLOCKED - STATES 5 & 6) */}
+      {/* PROMINENT DOWNLOAD CERTIFICATE PDF BUTTON (RENDERED ONLY WHEN UNLOCKED) */}
       {certificateUnlocked && (
-        <div className="pt-6 mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-100">
+        <div className="pt-6 mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-100 print:hidden">
           <div className="flex items-center space-x-2 text-xs text-emerald-800 font-extrabold bg-emerald-50 border border-emerald-300 px-3.5 py-2 rounded-xl">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
             <span>{stateBadgeText} — {stateInstructionText}</span>
@@ -222,25 +317,23 @@ export const CertificateCard: React.FC<CertificateCardProps> = ({ className = ''
 
               <div className="space-y-1">
                 <h3 className="text-xl sm:text-2xl font-black text-[#0A192F] flex items-center justify-center gap-1.5">
-                  <span>🎉</span>
                   <span>Congratulations!</span>
                 </h3>
               </div>
 
               <p className="text-xs sm:text-sm text-slate-700 font-medium leading-relaxed">
-                You have successfully completed the course. Congratulations on your achievement!
+                You have successfully completed <strong>{courseTitle}</strong> ({courseDuration}). Congratulations on your achievement!
               </p>
             </div>
 
-            {/* Highlighted 15-Day Access Expiration Warning */}
-            <div className="p-4 sm:p-4.5 rounded-2xl bg-amber-50/80 border-2 border-amber-300/90 shadow-2xs space-y-2">
-              <div className="flex items-center space-x-2 text-amber-900 font-extrabold text-xs uppercase tracking-wider">
-                <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>Account Access Notice</span>
+            {/* Permanent Account & Record Retention Notice (No 15-day deactivation) */}
+            <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 space-y-1.5">
+              <div className="flex items-center space-x-2 text-emerald-900 font-extrabold text-xs uppercase tracking-wider">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Portal Access &amp; Records Retained</span>
               </div>
-              <p className="text-xs text-amber-950 font-medium leading-relaxed">
-                <strong className="font-extrabold text-amber-900">Note: </strong>
-                This portal will remain accessible for the next <strong className="font-extrabold text-amber-950 underline decoration-amber-400 decoration-2">15 days</strong> from the date you first downloaded your certificate PDF. After that, your account access will be deactivated.
+              <p className="text-xs text-emerald-950 font-medium leading-relaxed">
+                Your student account, completed course records, and official certificate remain permanently active and accessible in your Student Portal.
               </p>
             </div>
 

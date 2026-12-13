@@ -4,7 +4,6 @@ import { api, sanitizeErrorMessage } from '../lib/api';
 
 export interface DemoCredential {
   email: string;
-  temporaryPassword: string;
 }
 
 export interface SelectedCourseInfo {
@@ -214,19 +213,11 @@ export const RegistrationFlowProvider: React.FC<{ children: ReactNode }> = ({ ch
       }
 
       const response = await api.post('/auth/complete-registration', formData);
-      const { credentials } = response.data;
-
-      if (credentials?.email) {
-        try {
-          localStorage.setItem(`vat_temp_pwd_${credentials.email.toLowerCase().trim()}`, 'true');
-        } catch (e) {
-          console.error('Failed to store temp password flag', e);
-        }
-      }
+      const registeredEmail =
+        response.data?.credentials?.email || response.data?.user?.email || finalEmail;
 
       const creds: DemoCredential = {
-        email: credentials.email,
-        temporaryPassword: credentials.temporaryPassword,
+        email: registeredEmail,
       };
       setDemoCredential(creds);
       return { ok: true, credentials: creds };

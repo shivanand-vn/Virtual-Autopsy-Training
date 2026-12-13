@@ -1,4 +1,9 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Sidebar } from './Sidebar';
+import { DashboardHeader } from './DashboardHeader';
+import { SecurityNoticeModal } from '../auth/SecurityNoticeModal';
+import { useAuth } from '../../context/AuthContext';
 import { Sidebar } from './Sidebar';
 import { DashboardHeader } from './DashboardHeader';
 import { SecurityNoticeModal } from '../auth/SecurityNoticeModal';
@@ -15,6 +20,25 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   headerTitle,
   headerSubtitle,
 }) => {
+  const navigate = useNavigate();
+  const { user, tempPasswordNoticeDismissed, dismissTempPasswordNotice } = useAuth();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const isUsingTempPassword = Boolean(
+    user && user.role === 'STUDENT' && (user.mustChangePassword || user.isTemporaryPassword)
+  );
+
+  // Show at most once per login session while account still uses a temporary password
+  const showSecurityModal = isUsingTempPassword && !tempPasswordNoticeDismissed;
+
+  const handleDismissNotice = () => {
+    dismissTempPasswordNotice();
+  };
+
+  const handleChangePassword = () => {
+    dismissTempPasswordNotice();
+    navigate('/change-password');
+  };
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { showSecurityModal, handleSkip, handleRemindLater, handleDoItNow } =
     useTempPasswordNotice();
@@ -23,9 +47,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     <div className="min-h-screen bg-slate-100/70 font-sans text-slate-800 antialiased">
       <SecurityNoticeModal
         isOpen={showSecurityModal}
-        onSkip={handleSkip}
-        onRemindLater={handleRemindLater}
-        onDoItNow={handleDoItNow}
+        onDismiss={handleDismissNotice}
+        onChangePassword={handleChangePassword}
       />
 
       {/* Mobile Backdrop */}

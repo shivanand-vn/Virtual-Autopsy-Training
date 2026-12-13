@@ -1,13 +1,10 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CheckCircle,
   ShieldCheck,
   CreditCard,
   BookOpen,
-  KeyRound,
-  Copy,
-  Check,
 } from 'lucide-react';
 import { PrimaryButton } from '../common/PrimaryButton';
 
@@ -16,7 +13,6 @@ interface PaymentSuccessModalProps {
   transactionId: string;
   amount: string;
   courseName: string;
-  temporaryPassword?: string;
 }
 
 export const PaymentSuccessModal: React.FC<PaymentSuccessModalProps> = ({
@@ -24,21 +20,18 @@ export const PaymentSuccessModal: React.FC<PaymentSuccessModalProps> = ({
   transactionId,
   amount,
   courseName,
-  temporaryPassword,
 }) => {
   const navigate = useNavigate();
-  const [copied, setCopied] = useState(false);
-
-  const handleCopyPassword = () => {
-    if (temporaryPassword) {
-      navigator.clipboard.writeText(temporaryPassword);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    }
-  };
 
   const handleContinueToLogin = () => {
-    navigate('/login', { state: { email } });
+    navigate('/login', {
+      state: {
+        prefillEmail: email,
+        fromRegistration: true,
+        registrationSuccessMessage:
+          'Registration successful! Your temporary password has been sent to your registered email address. Please check your email and log in.',
+      },
+    });
   };
 
   return (
@@ -56,49 +49,9 @@ export const PaymentSuccessModal: React.FC<PaymentSuccessModalProps> = ({
           </span>
           <h2 className="text-2xl font-black text-navy-950 tracking-tight">Welcome to the Academy!</h2>
           <p className="text-xs text-slate-600 leading-relaxed max-w-sm mx-auto">
-            Your payment receipt and student portal credentials have been dispatched to your email.
+            Registration successful! Your temporary password has been sent to your registered email address. Please check your email and log in.
           </p>
         </div>
-
-        {/* Credentials Card (Instant Access) */}
-        {temporaryPassword && (
-          <div className="bg-amber-50/80 border border-amber-300/80 rounded-2xl p-4 text-xs text-left space-y-2.5">
-            <div className="flex items-center gap-1.5 pb-1 border-b border-amber-200/80">
-              <KeyRound className="w-4 h-4 text-amber-700" />
-              <span className="font-extrabold text-navy-950 uppercase tracking-wider text-[11px]">
-                Your Student Login Credentials
-              </span>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 text-[11px] font-semibold">Username / Email:</span>
-                <span className="font-mono font-bold text-navy-950 text-xs truncate max-w-[190px]">{email}</span>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 text-[11px] font-semibold">Temporary Password:</span>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-black text-amber-800 bg-amber-100 border border-amber-200 px-2 py-0.5 rounded text-xs select-all">
-                    {temporaryPassword}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCopyPassword}
-                    className="p-1 rounded-md bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer"
-                    title="Copy Password"
-                  >
-                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <p className="text-[10px] text-amber-900/80 leading-tight">
-              Please save this password. You will be prompted to update it after signing in.
-            </p>
-          </div>
-        )}
 
         {/* Transaction Summary Card */}
         <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-3.5 text-xs text-left space-y-2">

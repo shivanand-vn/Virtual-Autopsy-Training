@@ -32,6 +32,8 @@ interface AuthContextType {
   refreshUser: () => Promise<void>;
   updateUser: (updatedFields: Partial<User>) => void;
   completeInitialPasswordChange: (newToken: string, updatedFields?: Partial<User>) => void;
+  tempPasswordNoticeDismissed: boolean;
+  dismissTempPasswordNotice: () => void;
   uploadAvatar: (file: File) => Promise<string>;
   removeAvatar: () => Promise<void>;
   updateProfile: (profileData: { fullName?: string; organization?: string; title?: string }) => Promise<User>;
@@ -41,6 +43,9 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const getSessionDismissKey = (userId?: string | null, email?: string | null): string =>
+  `vat_temp_pwd_notice_dismissed_${userId || (email ? email.toLowerCase().trim() : 'active')}`;
+
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const initialUser = getStoredUser();
   const initialToken = getAuthToken();
@@ -49,16 +54,33 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // If valid credentials already exist in localStorage, do not block the UI with full-screen spinner
   const [isLoading, setIsLoading] = useState<boolean>(!initialUser && !!initialToken);
   const [authOverlay, setAuthOverlay] = useState<AuthOverlayState | null>(null);
+  const [tempPasswordNoticeDismissed, setTempPasswordNoticeDismissed] = useState<boolean>(() => {
+    if (!initialUser || !initialToken) return false;
+    try {
+      return sessionStorage.getItem(getSessionDismissKey(initialUser.id, initialUser.email)) === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   const isAdmin = user?.role === 'ADMIN';
   const isStudent = user?.role === 'STUDENT';
 
-  const checkIsTempPassword = (userEmail: string, isTempProp?: boolean, mustChangeProp?: boolean): boolean => {
-    if (mustChangeProp === false && isTempProp === false) return false;
-    if (mustChangeProp || isTempProp) return true;
-    if (!userEmail) return false;
-    const cleanEmail = userEmail.trim().toLowerCase();
-    return localStorage.getItem(`vat_temp_pwd_${cleanEmail}`) === 'true';
+  // Authoritative backend temporary-password check (mustChangePassword persisted in database)
+  const checkIsTempPassword = (_userEmail: string, isTempProp?: boolean, mustChangeProp?: boolean): boolean => {
+    return Boolean(mustChangeProp || isTempProp);
+  };
+
+  const dismissTempPasswordNotice = () => {
+    setTempPasswordNoticeDismissed(true);
+    try {
+      const current = user || getStoredUser();
+      if (current) {
+        sessionStorage.setItem(getSessionDismissKey(current.id, current.email), 'true');
+      }
+    } catch {
+      // Ignore storage write error
+    }
   };
 
   const refreshUser = async () => {
@@ -81,6 +103,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         };
         setUser(updatedUser);
         setStoredUser(updatedUser);
+        try {
+          if (sessionStorage.getItem(getSessionDismissKey(updatedUser.id, updatedUser.email)) === 'true') {
+            setTempPasswordNoticeDismissed(true);
+          }
+        } catch {
+          // Ignore storage read error
+        }
       }
     } catch (err: any) {
       // Only clear credentials if backend explicitly rejected with 401 or 403
@@ -88,6 +117,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         clearAuthToken();
         setUser(null);
         setToken(null);
+        setTempPasswordNoticeDismissed(false);
       } else {
         console.warn('Could not verify session with /auth/me, keeping local session:', err?.message || err);
       }
@@ -102,12 +132,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const handleLogoutEvent = () => {
       setUser(null);
       setToken(null);
+      setTempPasswordNoticeDismissed(false);
     };
 
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'vat_auth_token' && !e.newValue) {
         setUser(null);
         setToken(null);
+        setTempPasswordNoticeDismissed(false);
       }
     };
 
@@ -137,6 +169,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         mustChangePassword: isTemp,
         isTemporaryPassword: isTemp,
       };
+
+      // Start a fresh session notice state on every new login
+      try {
+        sessionStorage.removeItem(getSessionDismissKey(updatedUser.id, updatedUser.email));
+      } catch {
+        // Ignore storage error
+      }
+      setTempPasswordNoticeDismissed(false);
 
       setUser(updatedUser);
       setToken(authToken);
@@ -176,6 +216,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       clearAuthToken();
       setUser(null);
       setToken(null);
+      setTempPasswordNoticeDismissed(false);
 
       const elapsed = Date.now() - startTime;
       if (elapsed < 600) {
@@ -219,6 +260,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
       return merged;
     });
+    setTempPasswordNoticeDismissed(true);
   };
 
   const uploadAvatar = async (file: File): Promise<string> => {
@@ -228,8 +270,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const res = await api.upload('/auth/avatar', formData);
     const { user: updatedUser, avatarUrl } = res.data;
 
-    setUser(updatedUser);
-    setStoredUser(updatedUser);
+    setUser((prev) => {
+      const merged = { ...(prev || {}), ...updatedUser } as User;
+      setStoredUser(merged);
+      return merged;
+    });
     return avatarUrl;
   };
 
@@ -237,8 +282,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const res = await api.delete('/auth/avatar');
     const { user: updatedUser } = res.data;
 
-    setUser(updatedUser);
-    setStoredUser(updatedUser);
+    setUser((prev) => {
+      const merged = { ...(prev || {}), ...updatedUser } as User;
+      setStoredUser(merged);
+      return merged;
+    });
   };
 
   const updateProfile = async (profileData: {
@@ -249,9 +297,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const res = await api.put('/auth/profile', profileData);
     const { user: updatedUser } = res.data;
 
-    setUser(updatedUser);
-    setStoredUser(updatedUser);
-    return updatedUser;
+    let finalUser = updatedUser as User;
+    setUser((prev) => {
+      finalUser = { ...(prev || {}), ...updatedUser } as User;
+      setStoredUser(finalUser);
+      return finalUser;
+    });
+    return finalUser;
   };
 
   return (
@@ -267,6 +319,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         refreshUser,
         updateUser,
         completeInitialPasswordChange,
+        tempPasswordNoticeDismissed,
+        dismissTempPasswordNotice,
         uploadAvatar,
         removeAvatar,
         updateProfile,

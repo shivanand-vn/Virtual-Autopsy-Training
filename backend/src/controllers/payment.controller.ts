@@ -100,6 +100,7 @@ export async function completeRegistrationAndPayment(req: Request, res: Response
         title: qualification || 'Medical Practitioner',
         organization: organization.trim() || 'Medical Institution',
         isActive: true,
+        mustChangePassword: true,
       },
     });
     console.log(`👤 Created student user account: ${user.email} (ID: ${user.id})`);
@@ -302,6 +303,8 @@ export async function completeRegistrationAndPayment(req: Request, res: Response
           role: user.role,
           title: user.title,
           organization: user.organization,
+          mustChangePassword: true,
+          isTemporaryPassword: true,
         },
         payment: {
           id: payment.id,
@@ -312,7 +315,6 @@ export async function completeRegistrationAndPayment(req: Request, res: Response
         },
         credentials: {
           email: user.email,
-          temporaryPassword,
         },
       },
       'Registration, payment, and student enrollment completed successfully.',

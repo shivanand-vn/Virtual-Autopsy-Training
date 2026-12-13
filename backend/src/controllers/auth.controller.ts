@@ -323,13 +323,21 @@ export async function uploadAvatar(req: AuthRequest, res: Response): Promise<voi
         avatar: true,
         title: true,
         organization: true,
+        mustChangePassword: true,
         createdAt: true,
       },
     });
 
     sendSuccess(
       res,
-      { user: updatedUser, avatarUrl: newAvatarUrl },
+      {
+        user: {
+          ...updatedUser,
+          mustChangePassword: Boolean(updatedUser.mustChangePassword),
+          isTemporaryPassword: Boolean(updatedUser.mustChangePassword),
+        },
+        avatarUrl: newAvatarUrl,
+      },
       'Profile picture updated successfully.'
     );
   } catch (error: any) {
@@ -372,11 +380,22 @@ export async function removeAvatar(req: AuthRequest, res: Response): Promise<voi
         avatar: true,
         title: true,
         organization: true,
+        mustChangePassword: true,
         createdAt: true,
       },
     });
 
-    sendSuccess(res, { user: updatedUser }, 'Profile picture removed successfully.');
+    sendSuccess(
+      res,
+      {
+        user: {
+          ...updatedUser,
+          mustChangePassword: Boolean(updatedUser.mustChangePassword),
+          isTemporaryPassword: Boolean(updatedUser.mustChangePassword),
+        },
+      },
+      'Profile picture removed successfully.'
+    );
   } catch (error: any) {
     console.error('Error in removeAvatar:', error);
     sendError(res, error.message || 'Failed to remove profile picture.', 500);
@@ -415,11 +434,22 @@ export async function updateProfile(req: AuthRequest, res: Response): Promise<vo
         avatar: true,
         title: true,
         organization: true,
+        mustChangePassword: true,
         createdAt: true,
       },
     });
 
-    sendSuccess(res, { user: updatedUser }, 'Profile information updated successfully.');
+    sendSuccess(
+      res,
+      {
+        user: {
+          ...updatedUser,
+          mustChangePassword: Boolean(updatedUser.mustChangePassword),
+          isTemporaryPassword: Boolean(updatedUser.mustChangePassword),
+        },
+      },
+      'Profile information updated successfully.'
+    );
   } catch (error: any) {
     console.error('Error in updateProfile:', error);
     sendError(res, error.message || 'Failed to update profile.', 500);
@@ -648,6 +678,7 @@ export async function resetPassword(req: Request, res: Response): Promise<void> 
       where: { id: user.id },
       data: {
         passwordHash: newHash,
+        mustChangePassword: false,
         tokenVersion: { increment: 1 },
       },
     });
@@ -990,10 +1021,9 @@ export async function completeRegistration(req: Request, res: Response): Promise
         },
         credentials: {
           email: user.email,
-          temporaryPassword,
         },
       },
-      'Account verified and created. Your login details have been sent to your email.',
+      'Registration successful! Your temporary password has been sent to your registered email address. Please check your email and log in.',
       201
     );
   } catch (error: any) {

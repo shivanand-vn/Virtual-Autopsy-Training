@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { RegistrationForm } from './RegistrationForm';
+import { RegistrationForm, type RegistrationLoginPrefillState } from './RegistrationForm';
 import { LoginForm } from './LoginForm';
 
 export const FlippableAuthContainer: React.FC = () => {
@@ -9,12 +9,17 @@ export const FlippableAuthContainer: React.FC = () => {
 
   const isLoginRoute = location.pathname === '/login';
   const [isFlipped, setIsFlipped] = useState<boolean>(isLoginRoute);
+  const [pendingLoginState, setPendingLoginState] = useState<RegistrationLoginPrefillState | undefined>(undefined);
 
   useEffect(() => {
     setIsFlipped(location.pathname === '/login');
+    if (location.pathname !== '/login') {
+      setPendingLoginState(undefined);
+    }
   }, [location.pathname]);
 
-  const handleFlipToLogin = (loginState?: { prefillEmail?: string; prefillPassword?: string; fromRegistration?: boolean }) => {
+  const handleFlipToLogin = (loginState?: RegistrationLoginPrefillState) => {
+    setPendingLoginState(loginState);
     setIsFlipped(true);
     setTimeout(() => {
       navigate('/login', loginState ? { state: loginState } : undefined);
@@ -22,6 +27,7 @@ export const FlippableAuthContainer: React.FC = () => {
   };
 
   const handleFlipToRegister = () => {
+    setPendingLoginState(undefined);
     setIsFlipped(false);
     setTimeout(() => {
       navigate('/register');
@@ -60,7 +66,7 @@ export const FlippableAuthContainer: React.FC = () => {
             WebkitBackfaceVisibility: 'hidden',
           }}
         >
-          <LoginForm onFlipToRegister={handleFlipToRegister} />
+          <LoginForm onFlipToRegister={handleFlipToRegister} registrationState={pendingLoginState} />
         </div>
       </div>
     </div>

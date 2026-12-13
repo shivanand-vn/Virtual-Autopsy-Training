@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useRegistrationFlow } from '../../context/RegistrationFlowContext';
 import { useAuth } from '../../context/AuthContext';
@@ -16,7 +16,6 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
-  KeyRound,
   Loader2,
   Mail,
   ShieldCheck,
@@ -43,9 +42,12 @@ const QUALIFICATION_OPTIONS = [
 
 export interface RegistrationLoginPrefillState {
   prefillEmail?: string;
-  prefillPassword?: string;
   fromRegistration?: boolean;
+  registrationSuccessMessage?: string;
 }
+
+const REGISTRATION_SUCCESS_MESSAGE =
+  'Registration successful! Your temporary password has been sent to your registered email address. Please check your email and log in.';
 
 interface RegistrationFormProps {
   onFlipToLogin?: (loginState?: RegistrationLoginPrefillState) => void;
@@ -289,6 +291,7 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
         return;
       }
       setConfirmEmailError(null);
+      setOtpSuccessMsg(REGISTRATION_SUCCESS_MESSAGE);
     } catch (err: any) {
       const rawMessage = err?.message || '';
       if (rawMessage.includes('Too many invalid attempts') || err?.status === 429) {
@@ -366,19 +369,48 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
     otpInputRefs.current[targetIdx]?.focus();
   };
 
-  const handleProceedToAutoFilledLogin = () => {
+  const autoRedirectTimerRef = useRef<number | null>(null);
+
+  const handleProceedToLogin = useCallback(() => {
+    if (autoRedirectTimerRef.current !== null) {
+      window.clearTimeout(autoRedirectTimerRef.current);
+      autoRedirectTimerRef.current = null;
+    }
+
     const loginState: RegistrationLoginPrefillState = {
       prefillEmail: demoCredential?.email || registrationData.email,
-      prefillPassword: demoCredential?.temporaryPassword || '',
       fromRegistration: true,
+      registrationSuccessMessage: REGISTRATION_SUCCESS_MESSAGE,
     };
-    resetFlow();
+
     if (onFlipToLogin) {
       onFlipToLogin(loginState);
+      // Defer flow reset until after the card finishes flipping to avoid Step 1 flash
+      window.setTimeout(() => {
+        resetFlow();
+      }, 450);
     } else {
+      resetFlow();
       navigate('/login', { state: loginState });
     }
-  };
+  }, [demoCredential, registrationData.email, onFlipToLogin, resetFlow, navigate]);
+
+  const isRegistrationDone = Boolean(demoCredential?.email);
+
+  // Automatically flip / navigate to Login smoothly after successful OTP verification & registration
+  useEffect(() => {
+    if (!isRegistrationDone) return;
+    autoRedirectTimerRef.current = window.setTimeout(() => {
+      handleProceedToLogin();
+    }, 1500);
+
+    return () => {
+      if (autoRedirectTimerRef.current !== null) {
+        window.clearTimeout(autoRedirectTimerRef.current);
+        autoRedirectTimerRef.current = null;
+      }
+    };
+  }, [isRegistrationDone, handleProceedToLogin]);
 
   const handleCountryChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const selectedIso = e.target.value as CountryCode;
@@ -458,8 +490,6 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
     }
   };
 
-  const isRegistrationDone = Boolean(demoCredential?.email);
-
   return (
     <div className="bg-white rounded-2xl shadow-card-lg border border-slate-200/80 p-6 sm:p-8 lg:p-8 h-full min-h-full flex flex-col justify-between overflow-hidden">
       {/* Top Header */}
@@ -480,7 +510,7 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
           </h2>
           <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
             {isRegistrationDone
-              ? 'Your temporary login details have been emailed to you.'
+              ? REGISTRATION_SUCCESS_MESSAGE
               : step === 1
               ? 'Create your free account to access course introductions inside your Student Dashboard.'
               : 'Confirm your email address, enter the 6-digit OTP, and receive your temporary password.'}
@@ -795,44 +825,38 @@ export const RegistrationForm: React.FC<RegistrationFormProps> = ({ onFlipToLogi
       )}
 
       {/* ========================================================================= */}
-      {/* COMPLETION STATE: EMAIL SENT + AUTO-FILL LOGIN CTA */}
+      {/* COMPLETION STATE: EMAIL NOTIFICATION + SMOOTH TRANSITION TO LOGIN */}
       {/* ========================================================================= */}
       {isRegistrationDone && demoCredential && (
         <div className="flex-1 flex flex-col justify-center space-y-4 my-2">
           <div className="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
                 <CheckCircle2 className="w-5 h-5" />
               </div>
-              <div>
+              <div className="space-y-1">
                 <h3 className="text-sm font-black text-emerald-950">Email Verified &amp; Account Activated</h3>
-                <p className="text-xs text-emerald-800">
-                  We have sent your login email and temporary password to <strong>{demoCredential.email}</strong>.
+                <p className="text-xs text-emerald-900 font-medium leading-relaxed">
+                  {REGISTRATION_SUCCESS_MESSAGE}
                 </p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-white border border-emerald-200/80 space-y-1.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 font-semibold">Login Email:</span>
-                <span className="font-mono font-bold text-slate-900">{demoCredential.email}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 font-semibold">Temporary Password:</span>
-                <span className="font-mono font-bold text-amber-700 inline-flex items-center gap-1">
-                  <KeyRound className="w-3.5 h-3.5 text-amber-600" />
-                  <span>{demoCredential.temporaryPassword}</span>
-                </span>
+            <div className="p-3.5 rounded-xl bg-white border border-emerald-200/80 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 font-semibold">Registered Email:</span>
+                <span className="font-mono font-bold text-slate-900 truncate">{demoCredential.email}</span>
               </div>
             </div>
 
-            <p className="text-[11px] text-emerald-900/90 leading-relaxed">
-              Click below to go to the Login page with your email and temporary password auto-filled. Once signed in, you will enter your Student Dashboard where free course introductions are unlocked immediately.
-            </p>
+            <div className="flex items-center gap-2 text-[11px] text-emerald-800 font-medium">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600 shrink-0" />
+              <span>Redirecting you to the Login page...</span>
+            </div>
           </div>
 
-          <PrimaryButton type="button" onClick={handleProceedToAutoFilledLogin} showArrow>
-            Proceed to Login
+          <PrimaryButton type="button" onClick={handleProceedToLogin} showArrow>
+            Go to Login
           </PrimaryButton>
         </div>
       )}

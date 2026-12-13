@@ -9,34 +9,39 @@ import type { LoginFormData, FormErrors } from '../../types/auth';
 import { Mail, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { sanitizeErrorMessage } from '../../lib/api';
+import type { RegistrationLoginPrefillState } from './RegistrationForm';
 
 interface LoginFormProps {
   onFlipToRegister?: () => void;
+  registrationState?: RegistrationLoginPrefillState;
 }
 
-export const LoginForm: React.FC<LoginFormProps> = ({ onFlipToRegister }) => {
+export const LoginForm: React.FC<LoginFormProps> = ({ onFlipToRegister, registrationState }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const navState = (location.state as any) || {};
-  const passedEmail = navState.prefillEmail || navState.email || '';
-  const passedPassword = navState.prefillPassword || '';
-  const resetSuccess = Boolean(navState.resetSuccess);
+  const effectiveState = { ...(registrationState || {}), ...navState };
+  const passedEmail = effectiveState.prefillEmail || effectiveState.email || '';
+  const resetSuccess = Boolean(effectiveState.resetSuccess);
+  const fromRegistration = Boolean(effectiveState.fromRegistration);
+  const registrationSuccessMessage =
+    effectiveState.registrationSuccessMessage ||
+    'Registration successful! Your temporary password has been sent to your registered email address. Please check your email and log in.';
   const { login } = useAuth();
   const [formData, setFormData] = useState<LoginFormData>({
     email: passedEmail,
-    password: passedPassword,
+    password: '',
     rememberMe: false,
   });
 
   React.useEffect(() => {
-    if (passedEmail || passedPassword) {
+    if (passedEmail) {
       setFormData((prev) => ({
         ...prev,
-        ...(passedEmail ? { email: passedEmail } : {}),
-        ...(passedPassword ? { password: passedPassword } : {}),
+        email: passedEmail,
       }));
     }
-  }, [passedEmail, passedPassword]);
+  }, [passedEmail]);
 
   const [errors, setErrors] = useState<FormErrors>({});
   const [isLoading, setIsLoading] = useState(false);
@@ -163,6 +168,14 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onFlipToRegister }) => {
             Sign in to continue to your Virtual Autopsy Global training portal.
           </p>
         </div>
+
+        {/* Registration Success Notification */}
+        {fromRegistration && !loginError && !isLocked && (
+          <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-xs text-emerald-900 font-medium animate-fadeIn">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            <span>{registrationSuccessMessage}</span>
+          </div>
+        )}
 
         {/* Password Reset Success Notification */}
         {resetSuccess && !loginError && !isLocked && (

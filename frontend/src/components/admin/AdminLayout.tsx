@@ -16,16 +16,15 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   subtitle,
 }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { showSecurityModal, handleSkip, handleRemindLater, handleDoItNow } =
+  const { showSecurityModal, handleDismiss, handleChangePassword } =
     useTempPasswordNotice();
 
   return (
     <div className="min-h-screen bg-slate-100/70 font-sans text-slate-800 antialiased">
       <SecurityNoticeModal
         isOpen={showSecurityModal}
-        onSkip={handleSkip}
-        onRemindLater={handleRemindLater}
-        onDoItNow={handleDoItNow}
+        onDismiss={handleDismiss}
+        onChangePassword={handleChangePassword}
       />
 
       {/* Mobile Drawer Backdrop */}

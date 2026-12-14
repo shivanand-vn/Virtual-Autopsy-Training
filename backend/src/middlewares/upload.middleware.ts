@@ -63,7 +63,9 @@ export const uploadFileOrImage = multer({
 export const uploadCourseMedia = multer({
   storage,
   limits: {
-    fileSize: 100 * 1024 * 1024, // 100 MB maximum for topic videos and course assets
+    // Documents, thumbnails, and small legacy uploads via Express; course videos (>100 MB up to 10 GB)
+    // upload directly from browser to Bunny Stream via /api/courses/init-video-upload (TUS protocol).
+    fileSize: 100 * 1024 * 1024,
   },
   fileFilter: (_req, file, cb) => {
     const ext = file.originalname?.split('.').pop()?.toLowerCase() || '';

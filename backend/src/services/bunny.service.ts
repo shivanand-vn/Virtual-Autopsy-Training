@@ -153,6 +153,76 @@ export async function uploadBunnyVideoBuffer(videoId: string, videoBuffer: Buffe
   });
 }
 
+export interface BunnyTusUploadSession {
+  endpoint: string;
+  libraryId: string;
+  videoId: string;
+  expirationTime: number;
+  signature: string;
+  embedUrl: string;
+  streamUrl: string;
+}
+
+/**
+ * Resolve signed embed and HLS playlist URLs for a Bunny Stream video GUID.
+ */
+export function buildBunnyMediaUrls(
+  videoId: string,
+  expiresInSeconds = 365 * 24 * 3600
+): { embedUrl: string; streamUrl: string } {
+  const libraryId = env.BUNNY_STREAM_LIBRARY_ID || '764331';
+  const pullZone = resolveBunnyPullZoneHost();
+
+  let embedUrl = `https://iframe.mediadelivery.net/embed/${libraryId}/${videoId}`;
+  let streamUrl = `https://${pullZone}/${videoId}/playlist.m3u8`;
+
+  try {
+    const tokenData = generateBunnyStreamToken(videoId, expiresInSeconds);
+    embedUrl = tokenData.embedUrl;
+    streamUrl = tokenData.streamUrl;
+  } catch (tokenErr) {
+    console.warn('[Bunny Stream] Failed to generate signed token for video upload:', tokenErr);
+  }
+
+  return { embedUrl, streamUrl };
+}
+
+/**
+ * Create a Bunny Stream video record and pre-signed SHA-256 authorization headers
+ * for direct browser-to-Bunny resumable TUS uploads (supports multi-GB files > 100 MB).
+ * Signature spec: SHA256(library_id + api_key + expiration_time + video_id)
+ */
+export async function createBunnyTusUploadSession(
+  title: string,
+  expiresInSeconds = 24 * 3600
+): Promise<BunnyTusUploadSession> {
+  const libraryId = env.BUNNY_STREAM_LIBRARY_ID;
+  const apiKey = env.BUNNY_STREAM_API_KEY;
+
+  if (!libraryId || !apiKey) {
+    throw new Error('Bunny Stream Library ID or API Key is missing in environment variables');
+  }
+
+  const videoId = await createBunnyVideo(title);
+  const expirationTime = Math.floor(Date.now() / 1000) + expiresInSeconds;
+  const signature = crypto
+    .createHash('sha256')
+    .update(`${libraryId}${apiKey}${expirationTime}${videoId}`)
+    .digest('hex');
+
+  const { embedUrl, streamUrl } = buildBunnyMediaUrls(videoId);
+
+  return {
+    endpoint: 'https://video.bunnycdn.com/tusupload',
+    libraryId: String(libraryId),
+    videoId,
+    expirationTime,
+    signature,
+    embedUrl,
+    streamUrl,
+  };
+}
+
 /**
  * Delete a video entry from Bunny Stream library via REST API
  */

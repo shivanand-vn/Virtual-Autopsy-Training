@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import mammoth from 'mammoth';
 import { prisma } from '../config/prisma.js';
 import { sendSuccess, sendError } from '../utils/response.js';
-import { generateBunnyStreamToken, createBunnyVideo, uploadBunnyVideoBuffer, deleteBunnyVideo, resolveBunnyPullZoneHost } from '../services/bunny.service.js';
+import { generateBunnyStreamToken, createBunnyVideo, uploadBunnyVideoBuffer, deleteBunnyVideo, resolveBunnyPullZoneHost, buildBunnyMediaUrls, createBunnyTusUploadSession } from '../services/bunny.service.js';
 import { uploadToCloudinary, deleteFromCloudinary } from '../services/cloudinary.service.js';
 import { env } from '../config/env.js';
 import { CourseStatus, EnrollmentStatus, IntroContentType, Role } from '@prisma/client';
@@ -1088,20 +1088,7 @@ export async function uploadCourseMediaHandler(req: Request, res: Response): Pro
         bunnyGuid = await createBunnyVideo(videoTitle);
         await uploadBunnyVideoBuffer(bunnyGuid, req.file.buffer);
 
-        const libraryId = env.BUNNY_STREAM_LIBRARY_ID || '764331';
-        const pullZone = resolveBunnyPullZoneHost();
-        
-        // Responsive Bunny embed player URL & HLS direct playlist URL with signed authentication token
-        let embedUrl = `https://iframe.mediadelivery.net/embed/${libraryId}/${bunnyGuid}`;
-        let streamUrl = `https://${pullZone}/${bunnyGuid}/playlist.m3u8`;
-
-        try {
-          const tokenData = generateBunnyStreamToken(bunnyGuid, 365 * 24 * 3600);
-          embedUrl = tokenData.embedUrl;
-          streamUrl = tokenData.streamUrl;
-        } catch (tokenErr) {
-          console.warn('[Media Upload] Failed to generate signed token for video upload:', tokenErr);
-        }
+        const { embedUrl, streamUrl } = buildBunnyMediaUrls(bunnyGuid);
 
         console.log(`[Media Upload] Video successfully uploaded to secure storage! GUID: ${bunnyGuid}`);
 
@@ -1200,6 +1187,42 @@ export async function uploadCourseMediaHandler(req: Request, res: Response): Pro
   } catch (error: any) {
     console.error('Course media upload failed:', error);
     sendError(res, error.message || 'Failed to upload media', 500);
+  }
+}
+
+/**
+ * Initialize a pre-signed direct Bunny Stream TUS resumable upload session.
+ * Allows admins to upload >100 MB (multi-GB) videos straight from the browser to Bunny Stream
+ * without passing huge binary payloads through Express memory or reverse-proxy body caps.
+ */
+export async function initVideoUploadHandler(req: Request, res: Response): Promise<void> {
+  try {
+    if (!env.BUNNY_STREAM_LIBRARY_ID || !env.BUNNY_STREAM_API_KEY) {
+      sendError(res, 'Bunny Stream credentials are not configured on the server.', 503);
+      return;
+    }
+
+    const rawTitle =
+      (typeof req.body?.title === 'string' && req.body.title.trim()) ||
+      (typeof req.body?.fileName === 'string' && req.body.fileName.trim()) ||
+      'Course Video';
+
+    const cleanTitle = rawTitle.replace(/\.[^/.]+$/, '').trim().slice(0, 200) || 'Course Video';
+    const session = await createBunnyTusUploadSession(cleanTitle);
+
+    sendSuccess(
+      res,
+      {
+        ...session,
+        bunnyVideoId: session.videoId,
+        url: session.embedUrl,
+        provider: 'bunny',
+      },
+      'Direct Bunny TUS upload session initialized'
+    );
+  } catch (error: any) {
+    console.error('Failed to initialize Bunny video upload:', error);
+    sendError(res, error.message || 'Failed to initialize video upload session', 500);
   }
 }
 

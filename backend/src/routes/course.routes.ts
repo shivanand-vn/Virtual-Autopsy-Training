@@ -16,6 +16,7 @@ import {
   getVideoStreamTokenByVideoId,
   updateProgress,
   uploadCourseMediaHandler,
+  initVideoUploadHandler,
   deleteCourseMediaHandler,
   getPublicCourses,
   getPublicCourseById,
@@ -57,6 +58,7 @@ router.post('/modules/:moduleId/assignment', requireAuth, requireRole('ADMIN'), 
 router.post('/modules/:moduleId/assignment/submit', requireAuth, uploadFileOrImage.single('file'), submitAssignment);
 
 // Admin Topic / Resource CRUD
+router.post('/init-video-upload', requireAuth, requireRole('ADMIN'), initVideoUploadHandler);
 router.post('/upload-media', requireAuth, requireRole('ADMIN'), uploadCourseMedia.single('file'), uploadCourseMediaHandler);
 router.post('/delete-media', requireAuth, requireRole('ADMIN'), deleteCourseMediaHandler);
 router.delete('/delete-media', requireAuth, requireRole('ADMIN'), deleteCourseMediaHandler);

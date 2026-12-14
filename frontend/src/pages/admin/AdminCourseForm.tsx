@@ -10,6 +10,12 @@ import { BunnyVideoPlayer } from '../../components/course/BunnyVideoPlayer';
 import { type BankQuestion, type QuestionType, type QuestionOption } from '../../types/questionBank';
 import { api } from '../../lib/api';
 import {
+  MAX_VIDEO_UPLOAD_BYTES,
+  isValidVideoFile,
+  uploadVideoViaBunnyTus,
+  type UploadedBunnyVideoResult,
+} from '../../lib/bunnyTusUpload';
+import {
   extractBunnyVideoId,
   isBunnyEmbedUrl,
   isBunnyTokenMissingOrExpired,
@@ -97,6 +103,7 @@ export const AdminCourseForm: React.FC = () => {
   const [isUploadingIntroVideo, setIsUploadingIntroVideo] = useState(false);
   const [introVideoProgress, setIntroVideoProgress] = useState<number>(0);
   const [introVideoError, setIntroVideoError] = useState<string | null>(null);
+  const introVideoAbortControllerRef = useRef<AbortController | null>(null);
   const [introDocumentUrl, setIntroDocumentUrl] = useState('');
   const [introDocumentName, setIntroDocumentName] = useState('');
   const [introDocumentMimeType, setIntroDocumentMimeType] = useState('');
@@ -283,66 +290,94 @@ export const AdminCourseForm: React.FC = () => {
     }
   }, [topicVideoUrl, topicStreamUrl, topicBunnyVideoId]);
 
-  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    e.target.value = '';
-
-    if (!file.type.startsWith('video/')) {
-      setVideoUploadError('Please select a valid video file (MP4, WebM, MOV, etc.).');
+  const runDirectVideoUpload = async ({
+    file,
+    title,
+    source,
+    abortRef,
+    setFileName,
+    setUploading,
+    setProgress,
+    setError,
+    onSuccess,
+  }: {
+    file: File;
+    title: string;
+    source: 'course_intro' | 'module_topic';
+    abortRef: React.MutableRefObject<AbortController | null>;
+    setFileName: React.Dispatch<React.SetStateAction<string | null>>;
+    setUploading: React.Dispatch<React.SetStateAction<boolean>>;
+    setProgress: React.Dispatch<React.SetStateAction<number>>;
+    setError: React.Dispatch<React.SetStateAction<string | null>>;
+    onSuccess: (result: UploadedBunnyVideoResult) => void;
+  }) => {
+    if (!isValidVideoFile(file)) {
+      setError('Please select a valid video file (MP4, WebM, MOV, MKV, etc.).');
       return;
     }
 
-    const MAX_SIZE = 100 * 1024 * 1024; // 100MB limit
-    if (file.size > MAX_SIZE) {
-      setVideoUploadError('Video file exceeds maximum allowed size of 100MB.');
+    if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
+      setError('Video file exceeds maximum allowed size of 10GB.');
       return;
     }
 
     const abortController = new AbortController();
-    videoUploadAbortControllerRef.current = abortController;
+    abortRef.current = abortController;
 
-    setUploadedVideoFileName(file.name);
-    setIsUploadingVideo(true);
-    setVideoUploadProgress(0);
-    setVideoUploadError(null);
+    setFileName(file.name);
+    setUploading(true);
+    setProgress(0);
+    setError(null);
 
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const response = await api.upload<{ url: string; streamUrl?: string; fileName: string; bunnyVideoId?: string }>(
-        '/courses/upload-media',
-        formData,
-        (percent) => setVideoUploadProgress(percent),
-        abortController.signal
-      );
-      if (response && response.data && response.data.url) {
-        setTopicVideoUrl(response.data.url);
-        setTopicStreamUrl(response.data.streamUrl ? normalizeBunnyStreamUrl(response.data.streamUrl) : '');
-        if (response.data.bunnyVideoId) {
-          setTopicBunnyVideoId(response.data.bunnyVideoId);
-        }
-        setVideoUploadProgress(100);
-      } else {
-        throw new Error(response?.message || 'Failed to upload video.');
-      }
+      const uploaded = await uploadVideoViaBunnyTus(file, {
+        title,
+        source,
+        onProgress: (percent) => setProgress(percent),
+        signal: abortController.signal,
+      });
+      onSuccess(uploaded);
+      setProgress(100);
     } catch (err: any) {
-      if (err.name === 'AbortError' || err.message?.includes('aborted')) {
+      if (err?.name === 'AbortError' || err?.message?.includes('aborted')) {
         console.log('Video upload was cancelled by user.');
         return;
       }
       console.error('Video upload failed:', err);
-      const rawMsg = err.data?.message || err.message || '';
-      const msg = rawMsg.toLowerCase().includes('fetch failed') || rawMsg.toLowerCase().includes('timeout')
-        ? 'Video upload connection timed out or was interrupted. Please check network connection and try again.'
-        : (rawMsg || 'Failed to upload video. Please check connection and try again.');
-      setVideoUploadError(msg);
+      const rawMsg = err?.data?.message || err?.message || '';
+      const msg =
+        rawMsg.toLowerCase().includes('fetch failed') || rawMsg.toLowerCase().includes('timeout')
+          ? 'Video upload connection timed out or was interrupted. Please check network connection and try again.'
+          : rawMsg || 'Failed to upload video. Please check connection and try again.';
+      setError(msg);
     } finally {
-      setIsUploadingVideo(false);
-      videoUploadAbortControllerRef.current = null;
+      setUploading(false);
+      abortRef.current = null;
     }
+  };
+
+  const handleVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+
+    await runDirectVideoUpload({
+      file,
+      title: topicTitle.trim() || file.name,
+      source: 'module_topic',
+      abortRef: videoUploadAbortControllerRef,
+      setFileName: setUploadedVideoFileName,
+      setUploading: setIsUploadingVideo,
+      setProgress: setVideoUploadProgress,
+      setError: setVideoUploadError,
+      onSuccess: (uploaded) => {
+        setTopicVideoUrl(uploaded.url);
+        setTopicStreamUrl(uploaded.streamUrl);
+        if (uploaded.bunnyVideoId) {
+          setTopicBunnyVideoId(uploaded.bunnyVideoId);
+        }
+      },
+    });
   };
 
   const handleThumbnailFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -523,44 +558,37 @@ export const AdminCourseForm: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
-    if (!file.type.startsWith('video/')) {
-      setIntroVideoError('Please select a valid video file (MP4, WebM, MOV).');
-      return;
-    }
-    if (file.size > 100 * 1024 * 1024) {
-      setIntroVideoError('Introduction video exceeds maximum size of 100MB.');
-      return;
-    }
 
-    setIntroVideoFileName(file.name);
-    setIsUploadingIntroVideo(true);
-    setIntroVideoProgress(0);
-    setIntroVideoError(null);
-
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      const res = await api.upload<{ url: string; streamUrl?: string; fileName: string; bunnyVideoId?: string }>(
-        '/courses/upload-media',
-        formData,
-        (percent) => setIntroVideoProgress(percent)
-      );
-      if (res?.data?.url) {
-        setIntroVideoUrl(res.data.url);
-        setIntroStreamUrl(res.data.streamUrl ? normalizeBunnyStreamUrl(res.data.streamUrl) : '');
-        if (res.data.bunnyVideoId) setIntroBunnyVideoId(res.data.bunnyVideoId);
-        setIntroVideoProgress(100);
-      } else {
-        throw new Error(res?.message || 'Failed to upload introduction video.');
-      }
-    } catch (err: any) {
-      setIntroVideoError(err?.data?.message || err?.message || 'Failed to upload introduction video.');
-    } finally {
-      setIsUploadingIntroVideo(false);
-    }
+    await runDirectVideoUpload({
+      file,
+      title: introTitle.trim() || `${courseName.trim() || 'Course'} Introduction`,
+      source: 'course_intro',
+      abortRef: introVideoAbortControllerRef,
+      setFileName: setIntroVideoFileName,
+      setUploading: setIsUploadingIntroVideo,
+      setProgress: setIntroVideoProgress,
+      setError: setIntroVideoError,
+      onSuccess: (uploaded) => {
+        setIntroVideoUrl(uploaded.url);
+        setIntroStreamUrl(uploaded.streamUrl);
+        if (uploaded.bunnyVideoId) {
+          setIntroBunnyVideoId(uploaded.bunnyVideoId);
+        }
+      },
+    });
   };
 
   const handleRemoveIntroVideo = async () => {
+    if (isUploadingIntroVideo && introVideoAbortControllerRef.current) {
+      introVideoAbortControllerRef.current.abort();
+      introVideoAbortControllerRef.current = null;
+      setIsUploadingIntroVideo(false);
+      setIntroVideoProgress(0);
+      setIntroVideoFileName(null);
+      setIntroVideoError(null);
+      return;
+    }
+
     const urlToDelete = introVideoUrl;
     const bunnyToDelete = introBunnyVideoId;
     setIntroVideoUrl('');
@@ -2265,9 +2293,22 @@ export const AdminCourseForm: React.FC = () => {
                                 <div className="flex items-center justify-between text-xs font-bold text-amber-900">
                                   <span className="flex items-center space-x-2">
                                     <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
-                                    <span>Uploading Introduction Video ({introVideoProgress}%)...</span>
+                                    <span>
+                                      {introVideoProgress < 100
+                                        ? `Uploading Introduction Video (${introVideoProgress}%)...`
+                                        : 'Finalizing Introduction Video...'}
+                                    </span>
                                   </span>
-                                  <span className="font-mono">{introVideoProgress}%</span>
+                                  <div className="flex items-center space-x-3">
+                                    <span className="font-mono">{introVideoProgress}%</span>
+                                    <button
+                                      type="button"
+                                      onClick={handleRemoveIntroVideo}
+                                      className="text-xs font-bold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
                                 </div>
                                 <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
                                   <div className="bg-amber-500 h-2 rounded-full transition-all" style={{ width: `${Math.max(5, introVideoProgress)}%` }} />
@@ -2309,7 +2350,7 @@ export const AdminCourseForm: React.FC = () => {
                               <label className="w-full p-5 bg-white border border-dashed border-slate-300 hover:border-amber-500 rounded-xl flex flex-col items-center justify-center cursor-pointer transition-colors space-y-1 text-center">
                                 <Upload className="w-6 h-6 text-amber-600" />
                                 <span className="text-xs font-bold text-slate-800">+ Upload Course Introduction Video (MP4, WEBM, MOV)</span>
-                                <span className="text-[10px] text-slate-400">Will be displayed publicly on the Landing Page for this course (up to 100MB)</span>
+                                <span className="text-[10px] text-slate-400">Will be displayed publicly on the Landing Page for this course (up to 10GB, resumable upload)</span>
                                 <input type="file" accept="video/*" onChange={handleIntroVideoUpload} className="hidden" />
                               </label>
                             )}
@@ -3139,7 +3180,7 @@ export const AdminCourseForm: React.FC = () => {
                         <label className="w-full p-4 bg-white border border-dashed border-slate-300 hover:border-amber-500 rounded-xl flex flex-col items-center justify-center cursor-pointer transition-colors space-y-1.5 text-center">
                           <Upload className="w-6 h-6 text-amber-600" />
                           <span className="text-xs font-bold text-slate-800">+ Select Video File (MP4, WEBM, MOV)</span>
-                          <span className="text-[10px] text-slate-400">Direct upload from your system with DRM protection (up to 100MB)</span>
+                          <span className="text-[10px] text-slate-400">Direct resumable upload to Bunny Stream with DRM protection (up to 10GB)</span>
                           <input
                             type="file"
                             accept="video/*"

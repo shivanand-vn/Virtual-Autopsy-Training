@@ -158,7 +158,7 @@ export const LandingPage: React.FC = () => {
       </header>
 
       {/* HERO SECTION */}
-      <section id="hero" className="relative pt-28 pb-14 sm:pt-36 sm:pb-20 bg-gradient-to-b from-[#FFFDF9] via-[#F8F9FC] to-[#F8F9FC] border-b border-slate-200/60">
+      <section id="hero" className="relative pt-24 pb-12 sm:pt-36 sm:pb-20 bg-gradient-to-b from-[#FFFDF9] via-[#F8F9FC] to-[#F8F9FC] border-b border-slate-200/60">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
 
@@ -201,7 +201,7 @@ export const LandingPage: React.FC = () => {
               </div>
 
               {/* Stats Row */}
-              <div className="grid grid-cols-3 gap-4 pt-6 border-t border-slate-200/80 text-xs">
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-4 pt-5 sm:pt-6 border-t border-slate-200/80 text-xs">
                 <div>
                   <div className="font-extrabold text-[#0A192F] text-sm">100% Online</div>
                   <div className="text-[11px] text-slate-500 font-medium">Self-Paced Modules</div>

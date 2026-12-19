@@ -104,39 +104,54 @@ export const LandingPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#F8F9FB] text-slate-800 font-sans selection:bg-amber-400 selection:text-slate-950 overflow-x-hidden">
 
-      {/* HEADER / NAVIGATION BAR (Fixed Position with Scroll Glassmorphism) */}
+      {/* HEADER / NAVIGATION BAR (Fixed Position with Curved Gold/Navy Brand Trim) */}
       <header
-        className={`fixed top-0 left-0 right-0 z-50 w-full transition-all duration-300 ${isScrolled
-          ? 'bg-white/75 backdrop-blur-xl border-b border-white/60 shadow-lg shadow-slate-900/5 py-1'
-          : 'bg-white/95 backdrop-blur-sm border-b border-slate-200/80 shadow-xs py-2'
+        className={`fixed top-0 left-0 right-0 z-50 w-full overflow-hidden border-b-2 border-[#F5A623] transition-all duration-300 ${isScrolled
+          ? 'bg-white/85 backdrop-blur-xl shadow-lg shadow-slate-900/5 py-0.5'
+          : 'bg-white/95 backdrop-blur-sm shadow-xs py-1'
           }`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 sm:h-22 flex items-center justify-between transition-all duration-300">
+        {/* Bottom-left curved navy & gold corner swoosh */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 360 28"
+          preserveAspectRatio="none"
+          className="absolute bottom-0 left-0 h-3 sm:h-5 w-28 sm:w-72 pointer-events-none select-none z-0"
+        >
+          <path d="M0,11 C88,12 168,24 275,28 L0,28 Z" fill="#FDB813" />
+          <path d="M0,16 C75,18 148,26 225,28 L0,28 Z" fill="#091D48" />
+        </svg>
 
-          {/* Official Brand Logo */}
-          <Link to="/" className="flex items-center group transition-transform duration-200 hover:scale-[1.02]">
-            <img
-              src="/logo.png"
-              alt="Virtual Autopsy Global Solutions"
-              className={`w-auto object-contain transition-all duration-300 ${isScrolled ? 'h-12 sm:h-16 py-0.5' : 'h-14 sm:h-18 py-1'
-                }`}
-            />
-          </Link>
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-22 flex items-center justify-between gap-2 relative z-10 transition-all duration-300">
+
+          {/* Official Brand Logo + Vertical Hairline */}
+          <div className="flex items-center min-w-0 shrink">
+            <Link to="/" className="flex items-center group transition-transform duration-200 hover:scale-[1.02]">
+              <img
+                src="/logo.png"
+                alt="Virtual Autopsy Global Solutions"
+                className={`w-auto object-contain transition-all duration-300 ${isScrolled ? 'h-9 sm:h-15 py-0.5' : 'h-10 sm:h-17 py-1'
+                  }`}
+              />
+            </Link>
+            <div className="hidden sm:block h-7 w-px bg-slate-300/80 ml-5" aria-hidden="true" />
+          </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center space-x-3 sm:space-x-4">
+          <div className="flex items-center space-x-2 sm:space-x-4 shrink-0">
             <button
               onClick={handleSignInClick}
-              className="text-xs font-bold text-slate-700 hover:text-[#0A192F] transition-colors cursor-pointer px-2 py-1"
+              className="whitespace-nowrap text-xs sm:text-sm font-semibold text-slate-700 hover:text-[#0A192F] transition-colors cursor-pointer px-2 sm:px-2.5 py-1.5"
             >
               Sign In
             </button>
 
             <button
               onClick={() => navigate(activeLandingCourse?.id ? `/register?courseId=${activeLandingCourse.id}` : '/register')}
-              className="px-4 sm:px-5 py-2.5 text-xs font-extrabold text-slate-950 bg-[#F5A623] hover:bg-[#E0951C] rounded-lg shadow-xs transition-all cursor-pointer"
+              className="whitespace-nowrap px-3.5 sm:px-6 py-2 sm:py-2.5 text-xs sm:text-sm font-extrabold text-[#0A192F] bg-gradient-to-r from-[#FDB813] to-[#F5A623] hover:from-[#F5A623] hover:to-[#E0951C] rounded-full shadow-xs transition-all cursor-pointer inline-flex items-center space-x-1.5"
             >
-              Enroll Now
+              <span>Enroll Now</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
             </button>
           </div>
         </div>

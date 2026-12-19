@@ -399,7 +399,7 @@ export const LandingPage: React.FC = () => {
                         key={c.id}
                         onClick={() => setSelectedCourseId(c.id)}
                         className={`bg-white rounded-2xl border transition-all duration-200 overflow-hidden flex flex-col justify-between shadow-2xs hover:shadow-md cursor-pointer ${
-                          isSelected ? 'border-amber-400 ring-2 ring-amber-400/20' : 'border-slate-200/90 hover:border-amber-300'
+                          isSelected ? 'border-amber-400 ring-2 ring-amber-400/20' : 'border-amber-200/80 hover:border-amber-400'
                         }`}
                       >
                         <div className="p-5 sm:p-6 space-y-3">
@@ -447,17 +447,17 @@ export const LandingPage: React.FC = () => {
                           <p className="text-[11px] text-slate-500 hidden sm:block">
                             Register free to access course introductions inside your Student Dashboard.
                           </p>
-                          <div className="flex items-center gap-2.5 shrink-0">
+                          <div className="flex flex-col min-[420px]:flex-row items-stretch min-[420px]:items-center gap-2.5 shrink-0">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 navigate(`/courses/${c.id}`);
                               }}
-                              className="flex-1 sm:flex-initial py-2.5 px-4 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center justify-center space-x-1.5"
+                              className="whitespace-nowrap flex-1 sm:flex-initial py-2.5 px-5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold text-xs rounded-full transition-colors cursor-pointer flex items-center justify-center space-x-1.5"
                             >
                               <span>Course Info & Syllabus</span>
-                              <ArrowRight className="w-3.5 h-3.5 text-slate-500" />
+                              <ArrowRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                             </button>
                             <button
                               type="button"
@@ -470,7 +470,7 @@ export const LandingPage: React.FC = () => {
                                   navigate('/register');
                                 }
                               }}
-                              className="flex-1 sm:flex-initial py-2.5 px-5 bg-[#F5A623] hover:bg-[#E0951C] text-slate-950 font-extrabold text-xs rounded-lg shadow-2xs transition-all cursor-pointer flex items-center justify-center space-x-1.5"
+                              className="whitespace-nowrap flex-1 sm:flex-initial py-2.5 px-6 bg-gradient-to-r from-[#FDB813] to-[#F5A623] hover:from-[#F5A623] hover:to-[#E0951C] text-[#0A192F] font-extrabold text-xs rounded-full shadow-2xs transition-all cursor-pointer flex items-center justify-center space-x-1.5"
                             >
                               <span>{user && token ? `Enroll • £${fee.toFixed(2)}` : 'Enroll Now'}</span>
                             </button>

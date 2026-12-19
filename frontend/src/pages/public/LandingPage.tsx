@@ -671,74 +671,75 @@ export const LandingPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Zone 5: Follow Us */}
-            <div className="col-span-2 sm:col-span-1 lg:pl-1 pt-3 sm:pt-0 border-t border-white/10 sm:border-t-0 space-y-2">
-              <h4 className="font-bold text-[10.5px] sm:text-[11px] uppercase tracking-wider text-[#FDB813]">
-                FOLLOW US
-              </h4>
-              <div className="flex items-center gap-2.5">
-                {/* LinkedIn Link */}
-                <a
-                  href="https://www.linkedin.com/company/virtualautopsysolutionsukltd/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="LinkedIn"
-                  className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
-                >
-                  <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
-                    <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 10.9v8.37H9.25V10.9H6.46M7.86 6.78a1.62 1.62 0 1 0 0 3.24 1.62 1.62 0 0 0 0-3.24z" />
-                  </svg>
-                  <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
-                    LinkedIn
-                  </span>
-                </a>
+            {/* Zone 5: Dev Info + Follow Us Stacked & Centered */}
+            <div className="col-span-2 sm:col-span-1 lg:pl-1 pt-3 sm:pt-0 border-t border-white/10 sm:border-t-0 space-y-4 flex flex-col items-center justify-center text-center">
+              <TeamNamesSlider variant="column-dark" />
 
-                {/* Global Website Link */}
-                <a
-                  href="https://www.virtualautopsyglobal.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Virtual Autopsy Global Website"
-                  className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  <span className="absolute -top-1 -right-1 text-[7px] font-black tracking-tight px-1 py-0.2 rounded-full bg-[#FDB813] text-[#08183A] shadow-2xs">
-                    GL
-                  </span>
-                  <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
-                    Virtual Autopsy Global
-                  </span>
-                </a>
+              <div className="space-y-2 flex flex-col items-center justify-center text-center w-full">
+                <h4 className="font-extrabold text-[10.5px] sm:text-[11px] uppercase tracking-wider text-[#FDB813] text-center">
+                  FOLLOW US
+                </h4>
+                <div className="flex items-center justify-center gap-2.5">
+                  {/* LinkedIn Link */}
+                  <a
+                    href="https://www.linkedin.com/company/virtualautopsysolutionsukltd/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="LinkedIn"
+                    className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
+                  >
+                    <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                      <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 10.9v8.37H9.25V10.9H6.46M7.86 6.78a1.62 1.62 0 1 0 0 3.24 1.62 1.62 0 0 0 0-3.24z" />
+                    </svg>
+                    <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
+                      LinkedIn
+                    </span>
+                  </a>
 
-                {/* India Website Link */}
-                <a
-                  href="https://virtualautopsyindia.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Virtual Autopsy India Website"
-                  className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  <span className="absolute -top-1 -right-1 text-[7px] font-black tracking-tight px-1 py-0.2 rounded-full bg-[#FDB813] text-[#08183A] shadow-2xs">
-                    IN
-                  </span>
-                  <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
-                    Virtual Autopsy India
-                  </span>
-                </a>
+                  {/* Global Website Link */}
+                  <a
+                    href="https://www.virtualautopsyglobal.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Virtual Autopsy Global Website"
+                    className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span className="absolute -top-1 -right-1 text-[7px] font-black tracking-tight px-1 py-0.2 rounded-full bg-[#FDB813] text-[#08183A] shadow-2xs">
+                      GL
+                    </span>
+                    <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
+                      Virtual Autopsy Global
+                    </span>
+                  </a>
+
+                  {/* India Website Link */}
+                  <a
+                    href="https://virtualautopsyindia.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Virtual Autopsy India Website"
+                    className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span className="absolute -top-1 -right-1 text-[7px] font-black tracking-tight px-1 py-0.2 rounded-full bg-[#FDB813] text-[#08183A] shadow-2xs">
+                      IN
+                    </span>
+                    <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
+                      Virtual Autopsy India
+                    </span>
+                  </a>
+                </div>
               </div>
             </div>
 
           </div>
 
-          {/* Bottom Bar: Copyright Left + Inline Team Attribution Right */}
-          <div className="py-2.5 sm:py-3 border-t border-[#FDB813]/45 flex flex-col sm:flex-row items-center justify-between gap-3 text-[10.5px] text-slate-300 sm:pr-14">
-            <div className="font-medium leading-snug text-center sm:text-left">
+          {/* Bottom Bar: Compact & Centered Both Horizontally and Vertically */}
+          <div className="py-2.5 sm:py-3 border-t border-[#FDB813]/45 flex items-center justify-center text-center text-[10px] sm:text-[10.5px] text-slate-300">
+            <p className="font-medium leading-snug px-4 sm:px-0">
               © 2026 Virtual Autopsy Global Solutions Academy. All rights reserved.
-            </div>
-            <div className="flex items-center justify-center sm:justify-end">
-              <TeamNamesSlider variant="inline-dark" />
-            </div>
+            </p>
           </div>
 
         </div>

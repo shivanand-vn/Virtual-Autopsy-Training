@@ -11,7 +11,8 @@ import {
   Laptop,
   Loader2,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  Mail
 } from 'lucide-react';
 import { TeamNamesSlider } from '../../components/common/TeamNamesSlider';
 import { useCourse } from '../../context/CourseContext';
@@ -487,157 +488,256 @@ export const LandingPage: React.FC = () => {
         </div>
       </div>
 
-      {/* LANDING FOOTER */}
-      <footer id="contact" className="bg-[#FAFAFC] border-t border-slate-200 text-xs text-slate-600 py-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 text-left">
+      {/* LANDING FOOTER (Dark Navy & Gold Wave Design) */}
+      <footer id="contact" className="relative bg-gradient-to-br from-[#0A1E46] via-[#071636] to-[#040E27] text-slate-200 text-xs overflow-hidden mt-8">
+        {/* Top curved wave edge & gold crest trim matching page background (#F8F9FB) — mobile tailored curve */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 390 28"
+          preserveAspectRatio="none"
+          className="sm:hidden w-full h-6 block -mt-px pointer-events-none select-none"
+        >
+          <defs>
+            <linearGradient id="vatFooterGoldGradMobile" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#FFE066" />
+              <stop offset="40%" stopColor="#FDB813" />
+              <stop offset="100%" stopColor="#E5980A" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M0,15 C58,2 115,2 175,16 C220,23 275,24 390,24 L390,0 L0,0 Z"
+            fill="#F8F9FB"
+          />
+          <path
+            d="M0,15 C58,2 115,2 175,16 C220,23 275,24 390,24 L390,26.5 L170,26 C110,13 55,13 0,24 Z"
+            fill="url(#vatFooterGoldGradMobile)"
+          />
+        </svg>
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
+        {/* Top curved wave edge & gold crest trim — desktop */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 1440 44"
+          preserveAspectRatio="none"
+          className="hidden sm:block w-full h-10 -mt-px pointer-events-none select-none"
+        >
+          <defs>
+            <linearGradient id="vatFooterGoldGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#FFE066" />
+              <stop offset="28%" stopColor="#FDB813" />
+              <stop offset="100%" stopColor="#E5980A" />
+            </linearGradient>
+          </defs>
+          <path
+            d="M0,25 C115,3 230,3 365,24 C455,36 565,38 740,38 L1440,38 L1440,0 L0,0 Z"
+            fill="#F8F9FB"
+          />
+          <path
+            d="M0,25 C115,3 230,3 365,24 C455,36 565,38 740,38 L1440,38 L1440,40.5 L740,40.5 C555,40.5 445,38 355,27 C220,12 110,15 0,36 Z"
+            fill="url(#vatFooterGoldGrad)"
+          />
+        </svg>
 
-            {/* Column 1: Brand & Original Logo */}
-            <div className="space-y-3">
-              <Link to="/" className="inline-block group transition-transform duration-200 hover:scale-[1.02]">
-                <img
-                  src="/logo.png"
-                  alt="Virtual Autopsy Global Solutions"
-                  className="h-14 sm:h-18 w-auto object-contain"
-                />
-              </Link>
-              <p className="text-slate-500 text-[11px] leading-relaxed">
-                Pioneering post-mortem computational radiology and non-invasive forensic imaging. Accredited clinical curriculum empowering pathologists and radiologists worldwide.
-              </p>
+        {/* Bottom-right diagonal gold wave corner accent */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 260 100"
+          preserveAspectRatio="none"
+          className="absolute bottom-0 right-0 w-20 sm:w-44 h-8 sm:h-16 pointer-events-none select-none z-0"
+        >
+          <path
+            d="M110,100 C168,78 212,40 260,0 L260,22 C222,52 184,82 145,100 Z"
+            fill="#FDB813"
+          />
+          <path
+            d="M145,100 C184,82 222,52 260,22 L260,100 Z"
+            fill="#030A1C"
+          />
+        </svg>
+
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 sm:pt-7 pb-0 space-y-5 sm:space-y-6 relative z-10 text-left">
+
+          <div className="grid grid-cols-2 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1.05fr)_minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1.25fr)] gap-y-6 sm:gap-y-8 gap-x-4 sm:gap-x-5 items-stretch">
+
+            {/* Zone 1: White/Gold Brand Lockup on Top + Full-Width Description Below */}
+            <div className="col-span-2 lg:col-span-1 lg:pr-5 lg:border-r lg:border-[#FDB813]/35 pb-5 border-b border-white/10 lg:border-b-0 lg:pb-0 flex flex-col justify-center">
+              <div className="flex flex-col items-start space-y-3">
+                <Link to="/" className="inline-flex items-center space-x-2.5 shrink-0 group transition-transform duration-200 hover:scale-[1.02]">
+                  <img
+                    src="/vat-logo.png"
+                    alt="Virtual Autopsy"
+                    className="h-11 sm:h-12 w-auto object-contain brightness-125 drop-shadow-[0_0_2px_rgba(255,255,255,0.45)]"
+                  />
+                  <div className="flex flex-col leading-none">
+                    <span className="text-[15px] sm:text-base font-black tracking-wider text-white">
+                      VIRTUAL
+                    </span>
+                    <span className="text-[15px] sm:text-base font-black tracking-wider text-white inline-flex items-center">
+                      <span>AUT</span>
+                      <svg
+                        viewBox="0 0 24 24"
+                        className="w-3.5 h-3.5 mx-[1px] inline-block rounded-full border border-white/80 shrink-0"
+                        aria-hidden="true"
+                      >
+                        <clipPath id="vatUkBadgeClip">
+                          <circle cx="12" cy="12" r="11.5" />
+                        </clipPath>
+                        <g clipPath="url(#vatUkBadgeClip)">
+                          <rect width="24" height="24" fill="#012169" />
+                          <path d="M0,0 L24,24 M24,0 L0,24" stroke="#FFF" strokeWidth="4.2" />
+                          <path d="M0,0 L24,24 M24,0 L0,24" stroke="#C8102E" strokeWidth="2.2" />
+                          <path d="M12,0 V24 M0,12 H24" stroke="#FFF" strokeWidth="6" />
+                          <path d="M12,0 V24 M0,12 H24" stroke="#C8102E" strokeWidth="3.6" />
+                        </g>
+                      </svg>
+                      <span>PSY</span>
+                      <sup className="text-[7px] font-bold ml-0.5 -top-1 text-slate-200">TM</sup>
+                    </span>
+                    <span className="text-[7.5px] sm:text-[8px] font-extrabold tracking-[0.16em] text-[#FDB813] mt-0.5">
+                      GLOBAL SOLUTIONS
+                    </span>
+                  </div>
+                </Link>
+
+                <p className="text-slate-200/90 text-[11px] leading-relaxed w-full">
+                  Pioneering post-mortem computational radiology and non-invasive forensic imaging. Accredited clinical curriculum, empowering pathologists and radiologists worldwide.
+                </p>
+              </div>
             </div>
 
-            {/* Column 2: CURRICULUM & NAVIGATION */}
-            <div className="space-y-3 md:pl-8">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-[#A76900] mb-3">CURRICULUM & NAVIGATION</h4>
-              <ul className="space-y-3 font-medium text-slate-600">
+            {/* Zone 2: CURRICULUM & NAVIGATION */}
+            <div className="col-span-1 lg:pl-1">
+              <h4 className="font-bold text-[10.5px] sm:text-[11px] uppercase tracking-wider text-[#FDB813] mb-3">
+                CURRICULUM & NAVIGATION
+              </h4>
+              <ul className="space-y-2.5 font-medium text-slate-200">
                 <li>
-                  <button onClick={() => scrollToSection('hero')} className="hover:text-[#0A192F] transition-colors cursor-pointer">
+                  <button onClick={() => scrollToSection('hero')} className="hover:text-[#FDB813] transition-colors cursor-pointer text-left">
                     Home
                   </button>
                 </li>
                 <li>
-                  <button onClick={() => scrollToSection('about')} className="hover:text-[#0A192F] transition-colors cursor-pointer">
+                  <button onClick={() => scrollToSection('about')} className="hover:text-[#FDB813] transition-colors cursor-pointer text-left">
                     About the Academy
                   </button>
                 </li>
                 <li>
-                  <button onClick={() => scrollToSection('courses')} className="hover:text-[#0A192F] transition-colors cursor-pointer">
+                  <button onClick={() => scrollToSection('courses')} className="hover:text-[#FDB813] transition-colors cursor-pointer text-left">
                     Online Training Courses
                   </button>
                 </li>
               </ul>
             </div>
 
-            {/* Column 3: COMPLIANCE & LEGAL */}
-            <div className="space-y-3 md:pl-10">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-[#A76900] mb-3">COMPLIANCE & LEGAL</h4>
-              <ul className="space-y-3 font-medium text-slate-600">
+            {/* Zone 3: COMPLIANCE & LEGAL */}
+            <div className="col-span-1">
+              <h4 className="font-bold text-[10.5px] sm:text-[11px] uppercase tracking-wider text-[#FDB813] mb-3">
+                COMPLIANCE & LEGAL
+              </h4>
+              <ul className="space-y-2.5 font-medium text-slate-200">
                 <li>
-                  <Link to="/terms" className="hover:text-[#0A192F] transition-colors">
+                  <Link to="/terms" className="hover:text-[#FDB813] transition-colors">
                     Terms & Conditions
                   </Link>
                 </li>
                 <li>
-                  <Link to="/privacy-policy" className="hover:text-[#0A192F] transition-colors">
+                  <Link to="/privacy-policy" className="hover:text-[#FDB813] transition-colors">
                     Privacy Policy
                   </Link>
                 </li>
                 <li>
-                  <Link to="/refund-policy" className="hover:text-[#0A192F] transition-colors">
+                  <Link to="/refund-policy" className="hover:text-[#FDB813] transition-colors">
                     Refund & Cancellation Policy
                   </Link>
                 </li>
               </ul>
             </div>
 
-            {/* Column 4: FORENSIC SUPPORT */}
-            <div className="space-y-2.5 md:pl-10">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-[#A76900]">FORENSIC SUPPORT</h4>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                Virtual Autopsy Global Solutions<br />
-                Forensic Imaging Directorate<br />
-                <a href="mailto:training@virtualautopsyuk.com" className="text-slate-800 hover:text-amber-700 font-mono font-semibold">
-                  training@virtualautopsyuk.com
+            {/* Zone 4: FORENSIC SUPPORT */}
+            <div className="col-span-2 sm:col-span-1 lg:pr-5 lg:border-r lg:border-[#FDB813]/35 space-y-2">
+              <h4 className="font-bold text-[10.5px] sm:text-[11px] uppercase tracking-wider text-[#FDB813] mb-3 whitespace-nowrap">
+                FORENSIC SUPPORT
+              </h4>
+              <div className="text-[11px] text-slate-200 leading-relaxed space-y-1.5">
+                <p>Virtual Autopsy Global Solutions</p>
+                <p>Forensic Imaging Directorate</p>
+                <a
+                  href="mailto:training@virtualautopsyuk.com"
+                  className="inline-flex items-center space-x-1.5 text-white hover:text-[#FDB813] font-medium transition-colors pt-0.5 whitespace-nowrap"
+                >
+                  <Mail className="w-3.5 h-3.5 text-[#FDB813] shrink-0" />
+                  <span>training@virtualautopsyuk.com</span>
                 </a>
-              </p>
+              </div>
+            </div>
+
+            {/* Zone 5: Follow Us */}
+            <div className="col-span-2 sm:col-span-1 lg:pl-1 pt-3 sm:pt-0 border-t border-white/10 sm:border-t-0 space-y-2">
+              <h4 className="font-bold text-[10.5px] sm:text-[11px] uppercase tracking-wider text-[#FDB813]">
+                FOLLOW US
+              </h4>
+              <div className="flex items-center gap-2.5">
+                {/* LinkedIn Link */}
+                <a
+                  href="https://www.linkedin.com/company/virtualautopsysolutionsukltd/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="LinkedIn"
+                  className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
+                >
+                  <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 24 24">
+                    <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 10.9v8.37H9.25V10.9H6.46M7.86 6.78a1.62 1.62 0 1 0 0 3.24 1.62 1.62 0 0 0 0-3.24z" />
+                  </svg>
+                  <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
+                    LinkedIn
+                  </span>
+                </a>
+
+                {/* Global Website Link */}
+                <a
+                  href="https://www.virtualautopsyglobal.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Virtual Autopsy Global Website"
+                  className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span className="absolute -top-1 -right-1 text-[7px] font-black tracking-tight px-1 py-0.2 rounded-full bg-[#FDB813] text-[#08183A] shadow-2xs">
+                    GL
+                  </span>
+                  <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
+                    Virtual Autopsy Global
+                  </span>
+                </a>
+
+                {/* India Website Link */}
+                <a
+                  href="https://virtualautopsyindia.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Virtual Autopsy India Website"
+                  className="relative group w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 border border-white/15 hover:bg-[#FDB813] hover:border-[#FDB813] hover:text-[#08183A] text-white transition-all flex items-center justify-center shadow-xs"
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span className="absolute -top-1 -right-1 text-[7px] font-black tracking-tight px-1 py-0.2 rounded-full bg-[#FDB813] text-[#08183A] shadow-2xs">
+                    IN
+                  </span>
+                  <span className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] border border-[#FDB813]/40 text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
+                    Virtual Autopsy India
+                  </span>
+                </a>
+              </div>
             </div>
 
           </div>
 
-          {/* Copyright & Sub-footer */}
-          <div className="pt-8 border-t border-slate-200/80 grid grid-cols-2 md:grid-cols-3 items-center gap-y-6 gap-x-2 text-[11px] text-slate-500">
-            {/* Left: Social Media Follow Us Icons */}
-            <div className="order-1 md:order-1 flex items-center justify-start space-x-1.5 sm:space-x-2.5">
-              <span className="text-[10px] sm:text-[11px] font-semibold text-slate-600 mr-0.5 sm:mr-1 shrink-0">Follow us:</span>
-              {/* LinkedIn Link */}
-              <a
-                href="https://www.linkedin.com/company/virtualautopsysolutionsukltd/"
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="LinkedIn"
-                className="relative group w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-200/70 hover:bg-[#0A66C2] hover:text-white text-slate-700 transition-colors flex items-center justify-center shadow-2xs"
-              >
-                <svg className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" viewBox="0 0 24 24">
-                  <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.46 10.9v8.37H9.25V10.9H6.46M7.86 6.78a1.62 1.62 0 1 0 0 3.24 1.62 1.62 0 0 0 0-3.24z" />
-                </svg>
-                {/* Top Tooltip */}
-                <span className="absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
-                  LinkedIn
-                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#0A192F]" />
-                </span>
-              </a>
-
-              {/* Global Website Link */}
-              <a
-                href="https://www.virtualautopsyglobal.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Virtual Autopsy Global Website"
-                className="relative group w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-200/70 hover:bg-[#0A192F] hover:text-white text-slate-700 transition-colors flex items-center justify-center shadow-2xs"
-              >
-                <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                {/* Top Badge */}
-                <span className="absolute -top-1 -right-1 text-[7px] sm:text-[7.5px] font-black tracking-tight px-1 py-0.2 rounded bg-slate-700 text-white group-hover:bg-amber-400 group-hover:text-slate-950 transition-colors shadow-2xs">
-                  GL
-                </span>
-                {/* Top Tooltip */}
-                <span className="absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
-                  Virtual Autopsy Global
-                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#0A192F]" />
-                </span>
-              </a>
-
-              {/* India Website Link */}
-              <a
-                href="https://virtualautopsyindia.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Virtual Autopsy India Website"
-                className="relative group w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-slate-200/70 hover:bg-[#0A192F] hover:text-white text-slate-700 transition-colors flex items-center justify-center shadow-2xs"
-              >
-                <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                {/* Top Badge */}
-                <span className="absolute -top-1 -right-1 text-[7px] sm:text-[7.5px] font-black tracking-tight px-1 py-0.2 rounded bg-slate-700 text-white group-hover:bg-amber-400 group-hover:text-slate-950 transition-colors shadow-2xs">
-                  IN
-                </span>
-                {/* Top Tooltip */}
-                <span className="absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-30 bg-[#0A192F] text-white text-[10px] font-semibold py-0.5 px-2 rounded-md shadow-md whitespace-nowrap">
-                  Virtual Autopsy India
-                  <span className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-[#0A192F]" />
-                </span>
-              </a>
+          {/* Bottom Bar: Copyright Left + Inline Team Attribution Right */}
+          <div className="py-2.5 sm:py-3 border-t border-[#FDB813]/45 flex flex-col sm:flex-row items-center justify-between gap-3 text-[10.5px] text-slate-300 sm:pr-14">
+            <div className="font-medium leading-snug text-center sm:text-left">
+              © 2026 Virtual Autopsy Global Solutions Academy. All rights reserved.
             </div>
-
-            {/* Right on mobile / Col 3 on desktop: Designed & Developed By Animated Team Names */}
-            <div className="order-2 md:order-3 flex items-center justify-end">
-              <TeamNamesSlider />
-            </div>
-
-            {/* Bottom on mobile / Col 2 on desktop: Copyright Notice */}
-            <div className="order-3 md:order-2 col-span-2 md:col-span-1 text-center font-medium leading-relaxed text-[10.5px] sm:text-[11px] text-slate-500">
-              <div>© 2026 Virtual Autopsy Global Solutions Academy.</div>
-              <div>All rights reserved.</div>
+            <div className="flex items-center justify-center sm:justify-end">
+              <TeamNamesSlider variant="inline-dark" />
             </div>
           </div>
 

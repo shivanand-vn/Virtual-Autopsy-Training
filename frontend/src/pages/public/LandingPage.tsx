@@ -123,7 +123,7 @@ export const LandingPage: React.FC = () => {
           <path d="M0,16 C75,18 148,26 225,28 L0,28 Z" fill="#091D48" />
         </svg>
 
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-22 flex items-center justify-between gap-2 relative z-10 transition-all duration-300">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-[72px] sm:h-[88px] flex items-center justify-between gap-2 relative z-10 transition-all duration-300">
 
           {/* Official Brand Logo + Vertical Hairline */}
           <div className="flex items-center min-w-0 shrink">
@@ -131,11 +131,11 @@ export const LandingPage: React.FC = () => {
               <img
                 src="/logo.png"
                 alt="Virtual Autopsy Global Solutions"
-                className={`w-auto object-contain transition-all duration-300 ${isScrolled ? 'h-9 sm:h-15 py-0.5' : 'h-10 sm:h-17 py-1'
+                className={`w-auto object-contain transition-all duration-300 ${isScrolled ? 'h-10 sm:h-14 py-0.5' : 'h-12 sm:h-[72px] py-1'
                   }`}
               />
             </Link>
-            <div className="hidden sm:block h-7 w-px bg-slate-300/80 ml-5" aria-hidden="true" />
+            <div className="hidden sm:block h-8 w-px bg-slate-300/80 ml-5" aria-hidden="true" />
           </div>
 
           {/* Action Buttons */}

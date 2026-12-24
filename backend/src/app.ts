@@ -34,12 +34,23 @@ export function createApp(): Express {
       origin: (origin, callback) => {
         // Allow requests with no origin (like mobile apps, curl, or server-to-server)
         if (!origin) return callback(null, true);
-        if (
-          allowedOrigins.includes(origin) ||
-          origin.endsWith('.vercel.app') ||
-          origin.includes('virtual-autopsy')
-        ) {
+        if (allowedOrigins.includes(origin)) {
           return callback(null, true);
+        }
+        try {
+          const { hostname } = new URL(origin);
+          if (
+            hostname.endsWith('.vercel.app') ||
+            hostname.includes('virtual-autopsy') ||
+            hostname === 'virtualautopsyglobal.com' ||
+            hostname.endsWith('.virtualautopsyglobal.com') ||
+            hostname === 'virtualautopsyuk.com' ||
+            hostname.endsWith('.virtualautopsyuk.com')
+          ) {
+            return callback(null, true);
+          }
+        } catch {
+          return callback(null, false);
         }
         return callback(null, false);
       },

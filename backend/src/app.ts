@@ -70,6 +70,15 @@ export function createApp(): Express {
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
   app.use(cookieParser(env.COOKIE_SECRET));
 
+  // Root probe endpoint (handles GET / and HEAD / cleanly for Render health probes)
+  app.get('/', (_req, res) => {
+    res.status(200).json({
+      success: true,
+      status: 'ok',
+      service: 'Virtual Autopsy Online Training LMS - Backend API',
+    });
+  });
+
   // Mount API Router under /api
   app.use('/api', apiRouter);
 

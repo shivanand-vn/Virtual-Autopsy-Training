@@ -10,7 +10,7 @@ export function errorHandler(
   _next: NextFunction
 ): void {
   if (err instanceof ZodError) {
-    const formatted = err.errors.map((e) => ({
+    const formatted = err.issues.map((e) => ({
       field: e.path.join('.'),
       message: e.message,
     }));

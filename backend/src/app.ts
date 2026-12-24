@@ -34,12 +34,23 @@ export function createApp(): Express {
       origin: (origin, callback) => {
         // Allow requests with no origin (like mobile apps, curl, or server-to-server)
         if (!origin) return callback(null, true);
-        if (
-          allowedOrigins.includes(origin) ||
-          origin.endsWith('.vercel.app') ||
-          origin.includes('virtual-autopsy')
-        ) {
+        if (allowedOrigins.includes(origin)) {
           return callback(null, true);
+        }
+        try {
+          const { hostname } = new URL(origin);
+          if (
+            hostname.endsWith('.vercel.app') ||
+            hostname.includes('virtual-autopsy') ||
+            hostname === 'virtualautopsyglobal.com' ||
+            hostname.endsWith('.virtualautopsyglobal.com') ||
+            hostname === 'virtualautopsyuk.com' ||
+            hostname.endsWith('.virtualautopsyuk.com')
+          ) {
+            return callback(null, true);
+          }
+        } catch {
+          return callback(null, false);
         }
         return callback(null, false);
       },
@@ -58,6 +69,15 @@ export function createApp(): Express {
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
   app.use(cookieParser(env.COOKIE_SECRET));
+
+  // Root probe endpoint (handles GET / and HEAD / cleanly for Render health probes)
+  app.get('/', (_req, res) => {
+    res.status(200).json({
+      success: true,
+      status: 'ok',
+      service: 'Virtual Autopsy Online Training LMS - Backend API',
+    });
+  });
 
   // Mount API Router under /api
   app.use('/api', apiRouter);

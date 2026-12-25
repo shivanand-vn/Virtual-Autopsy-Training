@@ -113,8 +113,9 @@ export const AdminCouponsManager: React.FC = () => {
   const [singleUsePerUser, setSingleUsePerUser] = useState(true);
   const [isActive, setIsActive] = useState(true);
 
-  // Redemptions & Delete Modals
+  // Redemptions, Toggle & Delete Modals
   const [viewingRedemptionsFor, setViewingRedemptionsFor] = useState<AdminCouponRecord | null>(null);
+  const [togglingCouponId, setTogglingCouponId] = useState<string | null>(null);
   const [deletingCoupon, setDeletingCoupon] = useState<AdminCouponRecord | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
@@ -311,13 +312,26 @@ export const AdminCouponsManager: React.FC = () => {
   };
 
   const handleToggleActive = async (coupon: AdminCouponRecord) => {
+    if (togglingCouponId) return;
+    setTogglingCouponId(coupon.id);
+    setError(null);
     try {
-      await api.patch(`/payments/admin/coupons/${coupon.id}`, {
-        isActive: !coupon.isActive,
-      });
-      await fetchCoupons();
+      const res = await api.patch<{ coupon?: AdminCouponRecord }>(
+        `/payments/admin/coupons/${coupon.id}`,
+        { isActive: !coupon.isActive }
+      );
+      const updated = res.data?.coupon;
+      if (updated) {
+        setCoupons((prev) =>
+          prev.map((item) => (item.id === coupon.id ? { ...item, ...updated } : item))
+        );
+      } else {
+        await fetchCoupons();
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to update coupon status.');
+    } finally {
+      setTogglingCouponId(null);
     }
   };
 
@@ -835,14 +849,27 @@ export const AdminCouponsManager: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleToggleActive(c)}
-                            className={`p-1.5 rounded-xl border transition-all cursor-pointer ${
-                              c.isActive
-                                ? 'border-emerald-500 bg-transparent text-emerald-600 hover:bg-rose-600 hover:border-rose-600 hover:text-white'
-                                : 'border-rose-500 bg-transparent text-rose-600 hover:bg-emerald-600 hover:border-emerald-600 hover:text-white'
+                            disabled={togglingCouponId === c.id}
+                            className={`p-1.5 rounded-xl border transition-all ${
+                              togglingCouponId === c.id
+                                ? 'border-amber-400 bg-amber-50 text-amber-600 cursor-wait'
+                                : c.isActive
+                                ? 'border-emerald-500 bg-transparent text-emerald-600 hover:bg-rose-600 hover:border-rose-600 hover:text-white cursor-pointer'
+                                : 'border-rose-500 bg-transparent text-rose-600 hover:bg-emerald-600 hover:border-emerald-600 hover:text-white cursor-pointer'
                             }`}
-                            title={c.isActive ? 'Pause coupon' : 'Activate coupon'}
+                            title={
+                              togglingCouponId === c.id
+                                ? 'Updating status...'
+                                : c.isActive
+                                ? 'Pause coupon'
+                                : 'Activate coupon'
+                            }
                           >
-                            <Power className="w-3.5 h-3.5" />
+                            {togglingCouponId === c.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Power className="w-3.5 h-3.5" />
+                            )}
                           </button>
                           <button
                             type="button"

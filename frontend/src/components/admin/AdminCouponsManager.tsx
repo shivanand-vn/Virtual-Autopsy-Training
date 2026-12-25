@@ -835,10 +835,10 @@ export const AdminCouponsManager: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => handleToggleActive(c)}
-                            className={`p-1.5 rounded-xl border transition-colors cursor-pointer ${
+                            className={`p-1.5 rounded-xl border transition-all cursor-pointer ${
                               c.isActive
-                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-amber-50 hover:text-amber-700'
-                                : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-emerald-50 hover:text-emerald-700'
+                                ? 'border-emerald-500 bg-transparent text-emerald-600 hover:bg-rose-600 hover:border-rose-600 hover:text-white'
+                                : 'border-rose-500 bg-transparent text-rose-600 hover:bg-emerald-600 hover:border-emerald-600 hover:text-white'
                             }`}
                             title={c.isActive ? 'Pause coupon' : 'Activate coupon'}
                           >

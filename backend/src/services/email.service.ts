@@ -538,6 +538,9 @@ export async function sendCoursePurchaseReceiptEmail({
   amount,
   courseTitle,
   date,
+  couponCode,
+  discountPercent,
+  receiptUrl,
 }: {
   email: string;
   name: string;
@@ -545,8 +548,18 @@ export async function sendCoursePurchaseReceiptEmail({
   amount: string;
   courseTitle: string;
   date: string;
+  couponCode?: string | null;
+  discountPercent?: number | null;
+  receiptUrl?: string | null;
 }) {
   const portalUrl = `${env.FRONTEND_URL}/my-course`;
+  const couponRow =
+    couponCode && discountPercent
+      ? `<tr><td style="padding: 6px 0; color: #64748b;">Discount Applied:</td><td style="padding: 6px 0; color: #15803d; font-weight: 700; text-align: right;">${couponCode} (${discountPercent}% OFF)</td></tr>`
+      : '';
+  const receiptButton = receiptUrl
+    ? `<p style="text-align: center; margin: 12px 0 0 0;"><a href="${receiptUrl}" style="color: #1d4ed8; font-size: 13px; font-weight: 600;">View Official Stripe Receipt &rarr;</a></p>`
+    : '';
   const html = `
     <!DOCTYPE html>
     <html>
@@ -580,6 +593,7 @@ export async function sendCoursePurchaseReceiptEmail({
             <table style="width: 100%; font-size: 13px; border-collapse: collapse;">
               <tr><td style="padding: 6px 0; color: #64748b;">Transaction ID:</td><td style="padding: 6px 0; font-weight: 700; text-align: right; font-family: monospace;">${transactionId}</td></tr>
               <tr><td style="padding: 6px 0; color: #64748b;">Course Unlocked:</td><td style="padding: 6px 0; font-weight: 700; text-align: right;">${courseTitle}</td></tr>
+              ${couponRow}
               <tr><td style="padding: 6px 0; color: #64748b;">Amount Paid:</td><td style="padding: 6px 0; color: #b45309; font-weight: 800; text-align: right;">${amount}</td></tr>
               <tr><td style="padding: 6px 0; color: #64748b;">Status:</td><td style="padding: 6px 0; color: #15803d; font-weight: 800; text-align: right;">PAID / UNLOCKED</td></tr>
               <tr><td style="padding: 6px 0; color: #64748b;">Date:</td><td style="padding: 6px 0; font-weight: 700; text-align: right;">${date}</td></tr>
@@ -588,6 +602,7 @@ export async function sendCoursePurchaseReceiptEmail({
           <div style="text-align: center; margin: 24px 0 8px 0;">
             <a href="${portalUrl}" class="btn">Open My Course &rarr;</a>
           </div>
+          ${receiptButton}
         </div>
         <div class="footer">
           &copy; ${new Date().getFullYear()} Virtual Autopsy Global Solutions Ltd, United Kingdom.

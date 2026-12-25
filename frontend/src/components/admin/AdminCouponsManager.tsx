@@ -1,13 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
   Copy,
   Edit2,
+  Lightbulb,
   Loader2,
   Power,
   RotateCcw,
+  Sparkles,
   Tag,
   Ticket,
   Trash2,
@@ -179,6 +181,99 @@ export const AdminCouponsManager: React.FC = () => {
     setCode(`${prefix}-${random}`);
   };
 
+  const applyExpiryOffsetDays = (days: number) => {
+    const base = validFrom ? new Date(validFrom) : new Date();
+    const startMs = Number.isNaN(base.getTime()) ? Date.now() : base.getTime();
+    setNoExpiry(false);
+    setValidUntil(toDatetimeLocalValue(new Date(startMs + days * 24 * 60 * 60 * 1000).toISOString()));
+  };
+
+  const applySuggestedPreset = (preset: {
+    prefix: string;
+    pct: string;
+    days: number;
+    maxUses: string | null;
+    singleUse: boolean;
+    note: string;
+  }) => {
+    handleGenerateCode(preset.prefix);
+    setDiscountPercent(preset.pct);
+    applyExpiryOffsetDays(preset.days);
+    if (preset.maxUses === null) {
+      setUnlimitedUses(true);
+    } else {
+      setUnlimitedUses(false);
+      setMaxUses(preset.maxUses);
+    }
+    setSingleUsePerUser(preset.singleUse);
+    setIsActive(true);
+    setDescription(preset.note);
+  };
+
+  const couponGuidance = useMemo(() => {
+    const pct = Math.min(100, Math.max(0, Number(discountPercent) || 0));
+    const previewCourse =
+      (courseId ? courses.find((c) => c.id === courseId) : courses[0]) || null;
+    const baseFee = previewCourse?.fee !== undefined ? Number(previewCourse.fee) : 750;
+    const cur = (previewCourse?.currency || 'GBP').toUpperCase();
+    const sym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : '£';
+    const discountAmt = (baseFee * pct) / 100;
+    const finalAmt = Math.max(0, baseFee - discountAmt);
+    const minCharge = cur === 'GBP' ? 0.3 : 0.5;
+
+    const tips: Array<{ level: 'info' | 'warn'; text: string }> = [];
+
+    if (pct === 100) {
+      tips.push({
+        level: 'info',
+        text: '100% Waiver: Students bypass Stripe Checkout and unlock immediately (£0.00 due). Recommend Max Redemptions = 1 and a short expiry.',
+      });
+    } else if (pct > 0 && finalAmt > 0 && finalAmt < minCharge) {
+      tips.push({
+        level: 'warn',
+        text: `Payable balance (${sym}${finalAmt.toFixed(2)}) is below Stripe's minimum (${sym}${minCharge.toFixed(2)}). Choose 100% or lower the discount.`,
+      });
+    }
+
+    const trimmedCode = code.trim();
+    if (trimmedCode.length > 0 && trimmedCode.length < 6) {
+      tips.push({
+        level: 'warn',
+        text: `Short codes like "${trimmedCode}" are easy to guess. Use Generate for a private random code before sharing.`,
+      });
+    }
+
+    if (noExpiry && unlimitedUses) {
+      tips.push({
+        level: 'warn',
+        text: 'Unlimited Uses + No Expiry keeps this discount open indefinitely. Add a Max Redemptions cap or Valid Until date if sharing privately.',
+      });
+    } else if (!unlimitedUses && Number(maxUses) === 1) {
+      tips.push({
+        level: 'info',
+        text: 'Private 1-Use Code: Locks automatically once 1 completed enrollment uses it (abandoned checkouts do not consume the use).',
+      });
+    }
+
+    if (!singleUsePerUser) {
+      tips.push({
+        level: 'info',
+        text: 'Multiple per student enabled: the same student can apply this code across more than one course.',
+      });
+    }
+
+    return {
+      courseLabel: previewCourse
+        ? `${previewCourse.title || previewCourse.name}${!courseId ? ' (sample preview)' : ''}`
+        : 'Default Course Fee',
+      originalStr: `${sym}${baseFee.toFixed(2)}`,
+      discountStr: `${sym}${discountAmt.toFixed(2)}`,
+      finalStr: `${sym}${finalAmt.toFixed(2)}`,
+      pct,
+      tips,
+    };
+  }, [code, courseId, courses, discountPercent, maxUses, noExpiry, singleUsePerUser, unlimitedUses]);
+
   const handleSaveCoupon = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -306,6 +401,64 @@ export const AdminCouponsManager: React.FC = () => {
             </div>
           )}
 
+          {!editingCoupon && (
+            <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>Recommended Quick Presets</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {[
+                  {
+                    label: '1-on-1 Candidate (20% • 1 Use)',
+                    prefix: 'VA-PRIV',
+                    pct: '20',
+                    days: 14,
+                    maxUses: '1',
+                    singleUse: true,
+                    note: 'Private 20% single-candidate discount',
+                  },
+                  {
+                    label: 'VIP / Faculty Waiver (100% • 1 Use)',
+                    prefix: 'VA-VIP',
+                    pct: '100',
+                    days: 7,
+                    maxUses: '1',
+                    singleUse: true,
+                    note: '100% scholarship / faculty tuition waiver',
+                  },
+                  {
+                    label: 'NHS / Partner Cohort (15% • 30d)',
+                    prefix: 'VA-NHS',
+                    pct: '15',
+                    days: 30,
+                    maxUses: '25',
+                    singleUse: true,
+                    note: 'Partner / fellowship cohort discount',
+                  },
+                  {
+                    label: 'Launch Flash Offer (25% • 7d)',
+                    prefix: 'VA-LAUNCH',
+                    pct: '25',
+                    days: 7,
+                    maxUses: '15',
+                    singleUse: true,
+                    note: 'Limited 7-day launch promotion',
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applySuggestedPreset(preset)}
+                    className="text-left px-3 py-2 rounded-xl bg-white hover:bg-amber-100/70 border border-amber-200/80 text-[11px] font-bold text-slate-800 transition-colors cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Coupon Code *</label>
@@ -400,6 +553,23 @@ export const AdminCouponsManager: React.FC = () => {
                 onChange={(e) => setValidUntil(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 disabled:opacity-40"
               />
+              <div className="flex gap-1.5 mt-1.5">
+                {[
+                  { label: '+24h', days: 1 },
+                  { label: '+7d', days: 7 },
+                  { label: '+14d', days: 14 },
+                  { label: '+30d', days: 30 },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => applyExpiryOffsetDays(opt.days)}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-[10px] font-bold text-slate-700 cursor-pointer"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div>
@@ -423,6 +593,26 @@ export const AdminCouponsManager: React.FC = () => {
                 placeholder="e.g. 1"
                 className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800 disabled:opacity-40"
               />
+              <div className="flex gap-1.5 mt-1.5">
+                {[
+                  { label: '1 (Private)', val: '1' },
+                  { label: '5', val: '5' },
+                  { label: '25', val: '25' },
+                  { label: '50', val: '50' },
+                ].map((cap) => (
+                  <button
+                    key={cap.label}
+                    type="button"
+                    onClick={() => {
+                      setUnlimitedUses(false);
+                      setMaxUses(cap.val);
+                    }}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-amber-100 text-[10px] font-bold text-slate-700 cursor-pointer"
+                  >
+                    {cap.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -456,6 +646,44 @@ export const AdminCouponsManager: React.FC = () => {
                 <span>Active</span>
               </label>
             </div>
+          </div>
+
+          {/* Live Price Impact & Smart Admin Suggestions */}
+          <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+              <span className="text-[11px] font-bold text-slate-500 truncate" title={couponGuidance.courseLabel}>
+                {couponGuidance.courseLabel}
+              </span>
+              <div className="text-[11px] font-mono shrink-0">
+                <span className="text-slate-400 line-through mr-1.5">{couponGuidance.originalStr}</span>
+                <span className="font-black text-emerald-700">
+                  Student pays {couponGuidance.finalStr}
+                </span>
+                <span className="text-slate-500 ml-1">(-{couponGuidance.discountStr})</span>
+              </div>
+            </div>
+
+            {couponGuidance.tips.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {couponGuidance.tips.map((tip, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex items-start gap-2 rounded-xl px-2.5 py-2 text-[11px] leading-snug ${
+                      tip.level === 'warn'
+                        ? 'bg-amber-50 border border-amber-200 text-amber-900'
+                        : 'bg-sky-50 border border-sky-200 text-sky-900'
+                    }`}
+                  >
+                    <Lightbulb
+                      className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                        tip.level === 'warn' ? 'text-amber-600' : 'text-sky-600'
+                      }`}
+                    />
+                    <span>{tip.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">

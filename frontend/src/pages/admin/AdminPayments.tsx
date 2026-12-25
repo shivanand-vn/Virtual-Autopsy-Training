@@ -8,6 +8,7 @@ import {
   RefreshCw,
   AlertCircle,
   Calendar,
+  ExternalLink,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { api } from '../../lib/api';
@@ -21,6 +22,9 @@ export interface PaymentRecord {
   amount: string;
   paymentMethod: string;
   status: string;
+  receiptUrl?: string | null;
+  couponCode?: string | null;
+  discountPercent?: number | null;
   createdAt: string;
   user?: {
     id: string;
@@ -28,6 +32,21 @@ export interface PaymentRecord {
     fullName: string;
     role: string;
   };
+}
+
+function getStatusBadgeClass(status: string): string {
+  switch (status?.toUpperCase()) {
+    case 'COMPLETED':
+      return 'bg-emerald-100 text-emerald-800';
+    case 'PENDING':
+      return 'bg-amber-100 text-amber-800';
+    case 'FAILED':
+      return 'bg-rose-100 text-rose-800';
+    case 'REFUNDED':
+      return 'bg-slate-200 text-slate-700';
+    default:
+      return 'bg-slate-100 text-slate-700';
+  }
 }
 
 export type DateFilterType = '7days' | '30days' | '90days' | '1year' | 'all' | 'custom';
@@ -51,6 +70,7 @@ export const AdminPaymentsPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [totalRevenue, setTotalRevenue] = useState<string>('£0.00');
+  const [pendingAmount, setPendingAmount] = useState<string>('£0.00');
   const [completedCount, setCompletedCount] = useState<number>(0);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -68,6 +88,7 @@ export const AdminPaymentsPage: React.FC = () => {
         const list = response.data.payments || [];
         setPayments(list);
         setTotalRevenue(response.data.totalRevenue || '£0.00');
+        setPendingAmount(response.data.pendingAmount || '£0.00');
         setCompletedCount(response.data.completedCount || 0);
       }
     } catch (err: any) {
@@ -181,7 +202,7 @@ export const AdminPaymentsPage: React.FC = () => {
           <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Pending Clearance</p>
-              <h3 className="text-2xl font-black text-amber-600 mt-1">£0.00</h3>
+              <h3 className="text-2xl font-black text-amber-600 mt-1">{pendingAmount}</h3>
             </div>
             <div className="w-12 h-12 bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl flex items-center justify-center">
               <Clock className="w-6 h-6" />
@@ -338,11 +359,18 @@ export const AdminPaymentsPage: React.FC = () => {
                           {p.amount}
                         </div>
                         <span
-                          className="inline-flex items-center space-x-1 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 mt-1"
+                          className={`inline-flex items-center space-x-1 text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider mt-1 ${getStatusBadgeClass(
+                            p.status
+                          )}`}
                           title={p.status}
                         >
                           {p.status}
                         </span>
+                        {p.couponCode && (
+                          <div className="text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
+                            {p.couponCode} ({p.discountPercent}% off)
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -434,9 +462,25 @@ export const AdminPaymentsPage: React.FC = () => {
                           <div className="truncate [overflow-wrap:anywhere] break-words" title={p.tier}>
                             {p.tier}
                           </div>
+                          {p.couponCode && (
+                            <div className="text-[10px] font-mono font-bold text-emerald-700 truncate mt-0.5">
+                              Coupon: {p.couponCode} (-{p.discountPercent}%)
+                            </div>
+                          )}
                         </td>
                         <td className="py-4 px-4 text-center font-mono font-extrabold text-amber-700 text-sm max-w-0 overflow-hidden">
                           <div className="truncate">{p.amount}</div>
+                          {p.receiptUrl && (
+                            <a
+                              href={p.receiptUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-0.5 text-[10px] font-sans font-bold text-blue-600 hover:underline mt-0.5"
+                            >
+                              <span>Receipt</span>
+                              <ExternalLink className="w-2.5 h-2.5" />
+                            </a>
+                          )}
                         </td>
                         <td className="py-4 px-4 text-center text-slate-600 max-w-0 overflow-hidden">
                           <div className="truncate [overflow-wrap:anywhere] break-words" title={p.paymentMethod}>
@@ -445,7 +489,9 @@ export const AdminPaymentsPage: React.FC = () => {
                         </td>
                         <td className="py-4 px-4 text-center max-w-0 overflow-hidden">
                           <span
-                            className="inline-flex items-center space-x-1 text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 truncate max-w-full"
+                            className={`inline-flex items-center space-x-1 text-[10px] px-2.5 py-1 rounded-full font-bold uppercase tracking-wider truncate max-w-full ${getStatusBadgeClass(
+                              p.status
+                            )}`}
                             title={p.status}
                           >
                             <span className="truncate">{p.status}</span>

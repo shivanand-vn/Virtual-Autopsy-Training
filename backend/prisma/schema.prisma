@@ -107,6 +107,7 @@ model User {
   discussions      Discussion[]
   discussionReplies DiscussionReply[]
   payments         Payment[]
+  couponRedemptions CouponRedemption[]
   moduleTestAttempts ModuleTestAttempt[]
   supportIssues  SupportIssue[]
 
@@ -175,6 +176,7 @@ model Course {
   payments     Payment[]
   finalExams   FinalExam[]
   certificates Certificate[]
+  coupons      Coupon[]
 
   @@map("courses")
 }
@@ -511,34 +513,81 @@ enum PaymentStatus {
 }
 
 model Payment {
-  id             String        @id @default(uuid())
-  transactionRef String        @unique // e.g. "VA-DEMO-480783"
-  userId         String?
-  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
-  courseId       String?
-  course         Course?       @relation(fields: [courseId], references: [id], onDelete: SetNull)
-  candidateName  String
-  email          String
-  tier           String        @default("Virtual Autopsy Online Fellowship (£750)")
-  amount                String        @default("£750.00")
-  currency              String        @default("GBP")
+  id                    String            @id @default(uuid())
+  transactionRef        String            @unique // e.g. "VA-STR-480783"
+  userId                String?
+  user                  User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  courseId              String?
+  course                Course?           @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  candidateName         String
+  email                 String
+  tier                  String            @default("Virtual Autopsy Online Fellowship (£750)")
+  amount                String            @default("£750.00")
+  currency              String            @default("GBP")
   originalAmountMinor   Int?
-  discountAmountMinor   Int           @default(0)
+  discountAmountMinor   Int               @default(0)
   amountMinor           Int?
-  paymentMethod         String        @default("Stripe Credit Card")
-  cardLast4             String?       @default("4242")
-  status                PaymentStatus @default(COMPLETED)
+  paymentMethod         String            @default("Stripe Credit Card")
+  cardLast4             String?           @default("4242")
+  status                PaymentStatus     @default(COMPLETED)
   receiptUrl            String?
-  stripeSessionId       String?       @unique
-  stripePaymentIntentId String?       @unique
+  stripeSessionId       String?           @unique
+  stripePaymentIntentId String?           @unique
   stripeCustomerId      String?
+  couponId              String?
+  coupon                Coupon?           @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  couponCode            String?
+  discountPercent       Int?
   paidAt                DateTime?
   failureReason         String?
-  createdAt             DateTime      @default(now())
-  updatedAt             DateTime      @updatedAt
+  couponRedemption      CouponRedemption?
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
 
   @@index([userId, courseId, status])
   @@map("payments")
+}
+
+// ------------------------------------------
+// Admin-Managed Discount Coupons
+// ------------------------------------------
+
+model Coupon {
+  id               String             @id @default(uuid())
+  code             String             @unique
+  description      String?
+  discountPercent  Int
+  isActive         Boolean            @default(true)
+  validFrom        DateTime           @default(now())
+  validUntil       DateTime?
+  maxUses          Int?
+  usedCount        Int                @default(0)
+  singleUsePerUser Boolean            @default(true)
+  courseId         String?
+  course           Course?            @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  createdByUserId  String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  redemptions      CouponRedemption[]
+  payments         Payment[]
+
+  @@index([code, isActive])
+  @@map("coupons")
+}
+
+model CouponRedemption {
+  id        String   @id @default(uuid())
+  couponId  String
+  coupon    Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  paymentId String?  @unique
+  payment   Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+
+  @@index([couponId, userId])
+  @@map("coupon_redemptions")
 }
 
 // ------------------------------------------

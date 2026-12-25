@@ -520,15 +520,24 @@ model Payment {
   candidateName  String
   email          String
   tier           String        @default("Virtual Autopsy Online Fellowship (£750)")
-  amount         String        @default("£750.00")
-  currency       String        @default("GBP")
-  paymentMethod  String        @default("Stripe Credit Card")
-  cardLast4      String?       @default("4242")
-  status         PaymentStatus @default(COMPLETED)
-  receiptUrl     String?
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  amount                String        @default("£750.00")
+  currency              String        @default("GBP")
+  originalAmountMinor   Int?
+  discountAmountMinor   Int           @default(0)
+  amountMinor           Int?
+  paymentMethod         String        @default("Stripe Credit Card")
+  cardLast4             String?       @default("4242")
+  status                PaymentStatus @default(COMPLETED)
+  receiptUrl            String?
+  stripeSessionId       String?       @unique
+  stripePaymentIntentId String?       @unique
+  stripeCustomerId      String?
+  paidAt                DateTime?
+  failureReason         String?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
 
+  @@index([userId, courseId, status])
   @@map("payments")
 }
 

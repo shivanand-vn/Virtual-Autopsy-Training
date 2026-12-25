@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
+  ArrowLeft,
   Search,
   CheckCircle2,
   Clock,
@@ -9,8 +10,10 @@ import {
   AlertCircle,
   Calendar,
   ExternalLink,
+  Ticket,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminCouponsManager } from '../../components/admin/AdminCouponsManager';
 import { api } from '../../lib/api';
 
 export interface PaymentRecord {
@@ -66,6 +69,7 @@ const DATE_FILTER_OPTIONS: DateFilterOption[] = [
 ];
 
 export const AdminPaymentsPage: React.FC = () => {
+  const [showCouponsPanel, setShowCouponsPanel] = useState(false);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -175,8 +179,39 @@ export const AdminPaymentsPage: React.FC = () => {
       : 'No payment transactions found matching the selected date range or search criteria.';
 
   return (
-    <AdminLayout title="Financial Transactions & Payments" subtitle="Payments">
+    <AdminLayout
+      title={showCouponsPanel ? 'Discount Coupons & Promo Controls' : 'Financial Transactions & Payments'}
+      subtitle={showCouponsPanel ? 'Payments / Coupons' : 'Payments'}
+    >
       <div className="space-y-6">
+        {showCouponsPanel ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setShowCouponsPanel(false)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200 text-xs font-extrabold text-slate-700 shadow-2xs transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 text-amber-600" />
+                <span>Back to Payments</span>
+              </button>
+            </div>
+            <AdminCouponsManager />
+          </>
+        ) : (
+          <>
+        {/* Top-Right Coupons & Discount Button above Payments */}
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowCouponsPanel(true)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#FDB813] to-[#F5A623] hover:from-[#F5A623] hover:to-[#E0951C] text-[#0A192F] font-extrabold text-xs shadow-xs transition-all cursor-pointer"
+          >
+            <Ticket className="w-4 h-4" />
+            <span>Coupons &amp; Discounts</span>
+          </button>
+        </div>
+
         {/* Top Metrics Row (Calculated from Real Database Transactions) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white p-5 rounded-3xl border border-slate-200/80 shadow-xs flex items-center justify-between">
@@ -511,6 +546,8 @@ export const AdminPaymentsPage: React.FC = () => {
             </table>
           </div>
         </div>
+          </>
+        )}
       </div>
     </AdminLayout>
   );

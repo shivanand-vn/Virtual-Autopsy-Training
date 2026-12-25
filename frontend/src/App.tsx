@@ -406,6 +406,10 @@ export const App: React.FC = () => {
                         }
                       />
                       <Route
+                        path="/admin/coupons"
+                        element={<Navigate to="/admin/payments" replace />}
+                      />
+                      <Route
                         path="/admin/certificates"
                         element={
                           <ProtectedRoute allowedRoles={['ADMIN']}>

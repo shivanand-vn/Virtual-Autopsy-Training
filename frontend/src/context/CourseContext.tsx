@@ -22,7 +22,15 @@ export interface CourseContextType {
   activeCourse: Course;
   activeCourseId: string;
   setActiveCourseId: (courseId: string) => void;
-  purchaseCourse: (courseId: string, cardLast4?: string) => Promise<any>;
+  startStripeCheckout: (
+    courseId: string,
+    couponCode?: string | null
+  ) => Promise<{
+    freeUnlock?: boolean;
+    checkoutUrl?: string;
+    sessionId?: string;
+    payment?: any;
+  }>;
   isLoading: boolean;
   isPublicLoading: boolean;
   publicCoursesError: string | null;
@@ -526,14 +534,15 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     publicCourses[0] ||
     INITIAL_COURSES[0];
 
-  const purchaseCourse = async (courseId: string, cardLast4: string = '4242') => {
-    const res = await api.post('/payments/purchase-course', {
+  const startStripeCheckout = async (courseId: string, couponCode?: string | null) => {
+    const res = await api.post('/payments/checkout-session', {
       courseId,
-      cardLast4,
-      paymentMethod: 'Stripe Credit Card',
+      ...(couponCode ? { couponCode } : {}),
     });
-    await refreshCourses();
-    setActiveCourseId(courseId);
+    if (res.data?.freeUnlock) {
+      await refreshCourses();
+      setActiveCourseId(courseId);
+    }
     return res.data;
   };
 
@@ -1403,7 +1412,7 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         activeCourse,
         activeCourseId,
         setActiveCourseId,
-        purchaseCourse,
+        startStripeCheckout,
         isLoading,
         isPublicLoading,
         publicCoursesError,

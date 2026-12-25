@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Calendar,
   Check,
   CheckCircle2,
   Copy,
@@ -66,6 +67,189 @@ function toDatetimeLocalValue(iso?: string | null): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+function formatDdMmYyyyFromLocal(localIso?: string | null): string {
+  if (!localIso) return '';
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(localIso.trim());
+  if (!match) {
+    return formatDdMmYyyyFromLocal(toDatetimeLocalValue(localIso));
+  }
+  const [, yyyy, mm, dd, hhStr, minStr] = match;
+  const hh24 = Number(hhStr);
+  const period = hh24 >= 12 ? 'PM' : 'AM';
+  const hh12 = String(hh24 % 12 || 12).padStart(2, '0');
+  return `${dd}/${mm}/${yyyy} ${hh12}:${minStr} ${period}`;
+}
+
+function formatDdMmYyyyDisplay(iso?: string | null): string {
+  if (!iso) return '';
+  return formatDdMmYyyyFromLocal(toDatetimeLocalValue(iso));
+}
+
+function parseDdMmYyyyToLocal(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[\s,]+(\d{1,2}):(\d{2})(?:\s*(AM|PM))?)?$/i.exec(
+    trimmed
+  );
+  if (!match) return null;
+
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  let hour = match[4] !== undefined ? Number(match[4]) : 0;
+  const minute = match[5] !== undefined ? Number(match[5]) : 0;
+  const meridiem = match[6]?.toUpperCase();
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || minute < 0 || minute > 59) {
+    return null;
+  }
+
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    if (meridiem === 'AM') {
+      hour = hour === 12 ? 0 : hour;
+    } else {
+      hour = hour === 12 ? 12 : hour + 12;
+    }
+  } else if (hour < 0 || hour > 23) {
+    return null;
+  }
+
+  const probe = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (
+    probe.getFullYear() !== year ||
+    probe.getMonth() !== month - 1 ||
+    probe.getDate() !== day
+  ) {
+    return null;
+  }
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}`;
+}
+
+interface DdMmYyyyDateTimeInputProps {
+  value: string;
+  onChange: (nextLocalIso: string) => void;
+  disabled?: boolean;
+  placeholder?: string;
+}
+
+const DdMmYyyyDateTimeInput: React.FC<DdMmYyyyDateTimeInputProps> = ({
+  value,
+  onChange,
+  disabled = false,
+  placeholder = 'dd/mm/yyyy hh:mm AM/PM',
+}) => {
+  const pickerRef = useRef<HTMLInputElement | null>(null);
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftText, setDraftText] = useState('');
+  const [formatError, setFormatError] = useState(false);
+
+  const displayedValue = isEditing ? draftText : formatDdMmYyyyFromLocal(value);
+
+  const handleFocus = () => {
+    setIsEditing(true);
+    setDraftText(formatDdMmYyyyFromLocal(value));
+    setFormatError(false);
+  };
+
+  const handleTextChange = (raw: string) => {
+    setDraftText(raw);
+    if (!raw.trim()) {
+      setFormatError(false);
+      onChange('');
+      return;
+    }
+    const parsed = parseDdMmYyyyToLocal(raw);
+    if (parsed) {
+      setFormatError(false);
+      onChange(parsed);
+    }
+  };
+
+  const handleBlur = () => {
+    if (!draftText.trim()) {
+      setFormatError(false);
+      setIsEditing(false);
+      onChange('');
+      return;
+    }
+    const parsed = parseDdMmYyyyToLocal(draftText);
+    if (parsed) {
+      setFormatError(false);
+      onChange(parsed);
+      setIsEditing(false);
+    } else {
+      setFormatError(true);
+    }
+  };
+
+  const openNativePicker = () => {
+    if (disabled || !pickerRef.current) return;
+    setIsEditing(false);
+    setFormatError(false);
+    const el = pickerRef.current as HTMLInputElement & { showPicker?: () => void };
+    if (typeof el.showPicker === 'function') {
+      try {
+        el.showPicker();
+        return;
+      } catch {
+        // Fallback below if browser restricts showPicker
+      }
+    }
+    el.focus();
+    el.click();
+  };
+
+  return (
+    <div className="relative">
+      <input
+        type="text"
+        disabled={disabled}
+        value={displayedValue}
+        onFocus={handleFocus}
+        onChange={(e) => handleTextChange(e.target.value)}
+        onBlur={handleBlur}
+        placeholder={placeholder}
+        className={`w-full pl-3 pr-9 py-2 bg-slate-50 border rounded-xl text-slate-800 disabled:opacity-40 focus:outline-none focus:ring-2 ${
+          formatError
+            ? 'border-rose-400 focus:ring-rose-300'
+            : 'border-slate-200 focus:ring-amber-400'
+        }`}
+      />
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={openNativePicker}
+        title="Pick date & time"
+        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-40 cursor-pointer"
+      >
+        <Calendar className="w-3.5 h-3.5" />
+      </button>
+      <input
+        ref={pickerRef}
+        type="datetime-local"
+        tabIndex={-1}
+        aria-hidden="true"
+        disabled={disabled}
+        value={value}
+        onChange={(e) => {
+          setIsEditing(false);
+          setFormatError(false);
+          onChange(e.target.value);
+        }}
+        className="absolute right-2 bottom-0 w-px h-px opacity-0 pointer-events-none"
+      />
+      {formatError && (
+        <p className="text-[10px] font-semibold text-rose-600 mt-1">
+          Enter format as dd/mm/yyyy hh:mm AM/PM (e.g. 25/12/2026 11:45 PM)
+        </p>
+      )}
+    </div>
+  );
+};
 
 function getLifecycleBadgeClass(status: AdminCouponRecord['lifecycleStatus']): string {
   switch (status) {
@@ -540,11 +724,9 @@ export const AdminCouponsManager: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block font-bold text-slate-700 mb-1">Valid From</label>
-              <input
-                type="datetime-local"
+              <DdMmYyyyDateTimeInput
                 value={validFrom}
-                onChange={(e) => setValidFrom(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800"
+                onChange={setValidFrom}
               />
             </div>
 
@@ -560,12 +742,10 @@ export const AdminCouponsManager: React.FC = () => {
                   <span>No Expiry</span>
                 </label>
               </div>
-              <input
-                type="datetime-local"
+              <DdMmYyyyDateTimeInput
                 disabled={noExpiry}
                 value={noExpiry ? '' : validUntil}
-                onChange={(e) => setValidUntil(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 disabled:opacity-40"
+                onChange={setValidUntil}
               />
               <div className="flex gap-1.5 mt-1.5">
                 {[
@@ -759,21 +939,9 @@ export const AdminCouponsManager: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {coupons.map((c) => {
-                  const startStr = new Date(c.validFrom).toLocaleString('en-GB', {
-                    day: '2-digit',
-                    month: 'short',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  });
+                  const startStr = formatDdMmYyyyDisplay(c.validFrom);
                   const endStr = c.validUntil
-                    ? new Date(c.validUntil).toLocaleString('en-GB', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
+                    ? formatDdMmYyyyDisplay(c.validUntil)
                     : 'No Expiry';
                   return (
                     <tr key={c.id} className="hover:bg-amber-50/20 transition-colors">

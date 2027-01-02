@@ -380,16 +380,11 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
     }
   }, []);
 
-  // Fetch courses directly from Supabase / Backend API on mount with cold-start & retry resilience
+  // Fetch courses directly from Supabase / Backend API on mount with parallel execution
   const refreshCourses = useCallback(async () => {
     const token = getAuthToken();
 
-    try {
-      setIsLoading(true);
-      setIsPublicLoading(true);
-      setPublicCoursesError(null);
-
-      // 1. Fetch public courses with automatic retry & cold-start tolerance
+    const fetchPublicCoursesList = async () => {
       let mappedPub: Course[] | null = null;
       let lastPubErr: any = null;
       const maxAttempts = 3;
@@ -407,13 +402,15 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
 
           if (Array.isArray(rawList)) {
             mappedPub = rawList.map(mapBackendCourseToFrontend);
-            break; // Success! Exit retry loop
+            break;
           }
         } catch (pubErr: any) {
           lastPubErr = pubErr;
-          console.warn(`[CourseContext] Attempt ${attempt}/${maxAttempts} fetching public courses failed:`, pubErr?.message || pubErr);
+          console.warn(
+            `[CourseContext] Attempt ${attempt}/${maxAttempts} fetching public courses failed:`,
+            pubErr?.message || pubErr
+          );
           if (attempt < maxAttempts) {
-            // Wait with backoff before retrying (1.5s, 3.0s)
             await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
           }
         }
@@ -437,14 +434,21 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setPublicCoursesError(errMsg);
       }
       setIsPublicLoading(false);
+    };
+
+    try {
+      setIsLoading(true);
+      setIsPublicLoading(true);
+      setPublicCoursesError(null);
 
       if (!token) {
-        setIsLoading(false);
+        await fetchPublicCoursesList();
         return;
       }
 
-      // 2–4. Fetch catalog, enrolled courses, available courses, and submissions in parallel
-      const [allResult, myResult, availResult] = await Promise.allSettled([
+      // Run public catalog + authenticated endpoints concurrently to eliminate waterfall delays
+      const [, allResult, myResult, availResult] = await Promise.allSettled([
+        fetchPublicCoursesList(),
         api.get('/courses'),
         api.get('/courses/my-courses'),
         api.get('/courses/available'),
@@ -462,7 +466,7 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
         setAvailableCourses(availResult.value.data.map(mapBackendCourseToFrontend));
       }
 
-      await refreshAssignmentSubmissions();
+      refreshAssignmentSubmissions().catch(() => {});
     } catch (err: any) {
       if (err?.status !== 401 && err?.status !== 403) {
         console.warn('Failed to fetch courses from backend API, using cached data:', err);
@@ -473,11 +477,15 @@ export const CourseProvider: React.FC<{ children: ReactNode }> = ({ children }) 
   }, [refreshAssignmentSubmissions]);
 
   useEffect(() => {
-    refreshCourses();
+    const isPaymentReturn =
+      typeof window !== 'undefined' && window.location.pathname.startsWith('/payment/success');
 
-    const token = getAuthToken();
-    if (token) {
-      refreshAssignmentSubmissions();
+    if (isPaymentReturn) {
+      // Allow /payment/success verify-session call exclusive DB/network priority; PaymentSuccess triggers refreshCourses() right after unlock
+      setIsLoading(false);
+      setIsPublicLoading(false);
+    } else {
+      refreshCourses();
     }
 
     const handleAuthLogin = () => {

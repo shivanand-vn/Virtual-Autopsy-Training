@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import apiRouter from './routes/index.js';
+import { handleStripeWebhook } from './controllers/payment.controller.js';
 import { errorHandler } from './middlewares/error.middleware.js';
 import { env } from './config/env.js';
 
@@ -64,6 +65,9 @@ export function createApp(): Express {
   if (env.NODE_ENV !== 'test') {
     app.use(morgan(env.NODE_ENV === 'development' ? 'dev' : 'combined'));
   }
+
+  // Stripe Webhook requires the unparsed raw Buffer for signature verification BEFORE express.json()
+  app.post('/api/payments/webhook', express.raw({ type: 'application/json' }), handleStripeWebhook);
 
   // Body parsing & Cookie parsing
   app.use(express.json({ limit: '10mb' }));

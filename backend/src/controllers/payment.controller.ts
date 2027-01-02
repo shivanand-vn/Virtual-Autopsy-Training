@@ -1,329 +1,837 @@
+import crypto from 'node:crypto';
 import { Request, Response } from 'express';
+import Stripe from 'stripe';
 import { z } from 'zod';
 import { prisma } from '../config/prisma.js';
-import { hashPassword, generateCleanTemporaryPassword } from '../utils/password.js';
-import { sendWelcomeAndReceiptEmail, sendCoursePurchaseReceiptEmail } from '../services/email.service.js';
+import { sendCoursePurchaseReceiptEmail } from '../services/email.service.js';
 import { sendSuccess, sendError } from '../utils/response.js';
-import { isRegistrationOtpVerified, clearRegistrationOtp } from './auth.controller.js';
-import { uploadDocument } from '../services/storage.service.js';
+import {
+  constructWebhookEvent,
+  createCourseCheckoutSession,
+  formatMoney,
+  getPaymentModeStatus,
+  getStripeClient,
+  retrieveCheckoutSession,
+  toMinorUnits,
+} from '../services/stripe.service.js';
+import { validateCouponForUser } from '../services/coupon.service.js';
 
-const completePaymentSchema = z.object({
-  fullName: z.string().min(2, 'Full name is required'),
-  email: z.string().email('Valid email address is required'),
-  countryCode: z.string().default('+44'),
-  phoneNumber: z.string().optional().default(''),
-  qualification: z.string().optional().default('Medical Practitioner'),
-  professionalRole: z.string().optional().default('Forensic Pathology Fellow'),
-  organization: z.string().optional().default('Medical Institution'),
-  marketingConsent: z.union([z.boolean(), z.string().transform((v) => v === 'true')]).optional().default(false),
-  cvFileUrl: z.string().optional(),
-  amount: z.string().default('£750.00'),
-  currency: z.string().default('GBP'),
-  tier: z.string().default('Virtual Autopsy Online Fellowship (£750)'),
-  cardholderName: z.string().optional(),
-  cardLast4: z.string().optional().default('4242'),
-  transactionRef: z.string().optional(),
-  courseId: z.string().optional(),
-  courseIds: z.union([z.string(), z.array(z.string())]).optional(),
+const checkoutSessionSchema = z.object({
+  courseId: z.string().min(1, 'Course ID is required'),
+  couponCode: z.string().optional().nullable(),
 });
 
-export async function completeRegistrationAndPayment(req: Request, res: Response): Promise<void> {
-  const parsed = completePaymentSchema.safeParse(req.body);
+function generateTransactionRef(prefix = 'VA-STR'): string {
+  const token = crypto.randomBytes(4).toString('hex').toUpperCase();
+  return `${prefix}-${token}`;
+}
 
-  if (!parsed.success) {
-    sendError(res, 'Validation failed: ' + parsed.error.issues.map((i) => i.message).join(', '), 400);
-    return;
+function formatDateEnGb(date = new Date()): string {
+  return date.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function formatPaymentMethodLabel(charge?: Stripe.Charge | null): {
+  paymentMethod: string;
+  cardLast4: string | null;
+} {
+  const card = charge?.payment_method_details?.card;
+  if (card) {
+    const brand = card.brand ? `${card.brand.charAt(0).toUpperCase()}${card.brand.slice(1)}` : 'Card';
+    const last4 = card.last4 || null;
+    return {
+      paymentMethod: last4 ? `${brand} •••• ${last4}` : `Stripe ${brand}`,
+      cardLast4: last4,
+    };
   }
+  const type = charge?.payment_method_details?.type;
+  return {
+    paymentMethod: type ? `Stripe (${type})` : 'Stripe Checkout',
+    cardLast4: null,
+  };
+}
 
-  const {
-    fullName,
-    email,
-    countryCode,
-    phoneNumber,
-    qualification,
-    professionalRole,
-    organization,
-    marketingConsent,
-    cvFileUrl,
-    amount,
-    currency,
-    tier,
-    cardLast4,
-    transactionRef,
-  } = parsed.data;
-
-  const normalizedEmail = email.toLowerCase().trim();
-
-  // 1. Check if user account already exists (prevent duplicate registrations)
-  const existingUser = await prisma.user.findFirst({
-    where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+async function activateEnrollmentForPayment(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  userId: string,
+  courseId: string
+) {
+  const enrollment = await tx.enrollment.upsert({
+    where: {
+      userId_courseId: { userId, courseId },
+    },
+    update: {
+      status: 'ACTIVE',
+    },
+    create: {
+      userId,
+      courseId,
+      status: 'ACTIVE',
+    },
   });
 
-  if (existingUser) {
-    sendError(res, 'An account with this email address already exists. Please sign in instead.', 409);
-    return;
-  }
+  const firstModule = await tx.module.findFirst({
+    where: { courseId },
+    orderBy: { order: 'asc' },
+    select: { id: true },
+  });
 
-  // 2. Enforce OTP verification before allowing payment completion
-  if (!isRegistrationOtpVerified(normalizedEmail)) {
-    sendError(res, 'Please verify your email address with the OTP before completing payment.', 400);
-    return;
-  }
-
-  // Handle CV document upload if a file was submitted via multipart/form-data
-  let finalCvUrl = cvFileUrl || '';
-  if (req.file) {
-    try {
-      const timestamp = Date.now();
-      const sanitizedFilename = req.file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
-      const fileName = `${timestamp}-${sanitizedFilename}`;
-      finalCvUrl = await uploadDocument(req.file.buffer, 'cvs', fileName, req.file.mimetype);
-      console.log(`📄 Uploaded candidate CV to storage: ${finalCvUrl}`);
-    } catch (uploadErr) {
-      console.error('Failed to upload CV during registration payment:', uploadErr);
-    }
-  }
-
-  const temporaryPassword = generateCleanTemporaryPassword();
-  const passwordHash = await hashPassword(temporaryPassword);
-
-  const txnId = transactionRef || `VA-TXN-${Math.floor(100000 + Math.random() * 900000)}`;
-
-  try {
-    // 3. Create Student User
-    const user = await prisma.user.create({
-      data: {
-        email: normalizedEmail,
-        passwordHash,
-        fullName: fullName.trim(),
-        role: 'STUDENT',
-        title: qualification || 'Medical Practitioner',
-        organization: organization.trim() || 'Medical Institution',
-        isActive: true,
-        mustChangePassword: true,
+  if (firstModule) {
+    await tx.courseProgress.upsert({
+      where: {
+        userId_moduleId: {
+          userId,
+          moduleId: firstModule.id,
+        },
+      },
+      update: {},
+      create: {
+        userId,
+        moduleId: firstModule.id,
+        isCompleted: false,
+        lastVideoTimestamp: 0,
       },
     });
-    console.log(`👤 Created student user account: ${user.email} (ID: ${user.id})`);
+  }
 
-    // 2. Upsert Application Record
-    const existingApp = await prisma.application.findFirst({
-      where: { email: normalizedEmail },
-    });
+  return enrollment;
+}
 
-    if (existingApp) {
-      await prisma.application.update({
-        where: { id: existingApp.id },
-        data: {
-          userId: user.id,
-          fullName: fullName.trim(),
-          countryCode: countryCode || existingApp.countryCode,
-          phoneNumber: phoneNumber || existingApp.phoneNumber,
-          qualification: qualification || existingApp.qualification,
-          professionalRole: professionalRole || existingApp.professionalRole,
-          organization: organization || existingApp.organization,
-          cvFileUrl: finalCvUrl || existingApp.cvFileUrl,
-          marketingConsent: Boolean(marketingConsent),
-          status: 'APPROVED',
-          consent: true,
-          reviewedAt: new Date(),
-          reviewedBy: 'Stripe Tuition Auto-Clearance',
-        },
+async function recordCouponRedemption(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  couponId: string,
+  userId: string,
+  paymentId: string
+) {
+  const existingRedemption = await tx.couponRedemption.findUnique({
+    where: { paymentId },
+  });
+  if (existingRedemption) return;
+
+  await tx.couponRedemption.create({
+    data: {
+      couponId,
+      userId,
+      paymentId,
+    },
+  });
+
+  await tx.coupon.update({
+    where: { id: couponId },
+    data: {
+      usedCount: { increment: 1 },
+    },
+  });
+}
+
+async function extractChargeDetailsFromSession(session: Stripe.Checkout.Session): Promise<{
+  paymentIntentId: string | null;
+  receiptUrl: string | null;
+  paymentMethod: string;
+  cardLast4: string | null;
+}> {
+  let paymentIntentId: string | null = null;
+  let latestCharge: Stripe.Charge | null = null;
+
+  if (typeof session.payment_intent === 'string') {
+    paymentIntentId = session.payment_intent;
+    try {
+      const pi = await getStripeClient().paymentIntents.retrieve(paymentIntentId, {
+        expand: ['latest_charge'],
       });
-    } else {
-      await prisma.application.create({
-        data: {
-          userId: user.id,
-          email: normalizedEmail,
-          fullName: fullName.trim(),
-          countryCode: countryCode || '+44',
-          phoneNumber: phoneNumber || '',
-          qualification: qualification || 'Medical Practitioner',
-          professionalRole: professionalRole || 'Forensic Pathology Fellow',
-          organization: organization || 'Medical Institution',
-          cvFileUrl: finalCvUrl || '',
-          marketingConsent: Boolean(marketingConsent),
-          status: 'APPROVED',
-          consent: true,
-          reviewedAt: new Date(),
-          reviewedBy: 'Stripe Tuition Auto-Clearance',
-        },
-      });
-    }
-
-    // 3. Auto-Enroll in Selected Published Course(s)
-    let requestedCourseIds: string[] = [];
-    if (parsed.data.courseIds) {
-      if (Array.isArray(parsed.data.courseIds)) {
-        requestedCourseIds = parsed.data.courseIds;
-      } else if (typeof parsed.data.courseIds === 'string') {
-        try {
-          const parsedArr = JSON.parse(parsed.data.courseIds);
-          if (Array.isArray(parsedArr)) {
-            requestedCourseIds = parsedArr;
-          } else {
-            requestedCourseIds = [parsed.data.courseIds];
-          }
-        } catch {
-          requestedCourseIds = parsed.data.courseIds.split(',').map((id: string) => id.trim()).filter(Boolean);
-        }
+      if (pi.latest_charge && typeof pi.latest_charge !== 'string') {
+        latestCharge = pi.latest_charge;
       }
+    } catch (err) {
+      console.warn('Could not expand PaymentIntent latest_charge:', err);
     }
-    if (parsed.data.courseId && !requestedCourseIds.includes(parsed.data.courseId)) {
-      requestedCourseIds.unshift(parsed.data.courseId);
+  } else if (session.payment_intent && typeof session.payment_intent === 'object') {
+    paymentIntentId = session.payment_intent.id;
+    if (
+      session.payment_intent.latest_charge &&
+      typeof session.payment_intent.latest_charge !== 'string'
+    ) {
+      latestCharge = session.payment_intent.latest_charge;
     }
+  }
 
-    let targetCourses = requestedCourseIds.length > 0
-      ? await prisma.course.findMany({
-          where: { id: { in: requestedCourseIds } },
+  const { paymentMethod, cardLast4 } = formatPaymentMethodLabel(latestCharge);
+  return {
+    paymentIntentId,
+    receiptUrl: latestCharge?.receipt_url || null,
+    paymentMethod,
+    cardLast4,
+  };
+}
+
+/**
+ * Idempotent fulfillment for a paid Stripe Checkout Session.
+ * Minimizes sequential DB round-trips using atomic conditional claim + batched $transaction.
+ */
+async function fulfillPaidCheckoutSession(
+  session: Stripe.Checkout.Session,
+  prefetchedPayment?: any,
+  prefetchedFirstModule?: { id: string } | null
+) {
+  const paymentIdHint = session.metadata?.paymentId || session.client_reference_id;
+
+  const paymentRecord =
+    prefetchedPayment ||
+    (paymentIdHint
+      ? await prisma.payment.findUnique({
+          where: { id: paymentIdHint },
           include: {
-            modules: {
-              orderBy: { order: 'asc' },
-              take: 1,
+            course: { select: { id: true, title: true, duration: true } },
+            user: {
+              select: {
+                fullName: true,
+                email: true,
+                title: true,
+                organization: true,
+                stripeCustomerId: true,
+              },
             },
           },
         })
-      : [];
-
-    if (targetCourses.length === 0) {
-      const defaultCourse = await prisma.course.findFirst({
-        where: { status: 'PUBLISHED' },
-        include: {
-          modules: {
-            orderBy: { order: 'asc' },
-            take: 1,
+      : await prisma.payment.findUnique({
+          where: { stripeSessionId: session.id },
+          include: {
+            course: { select: { id: true, title: true, duration: true } },
+            user: {
+              select: {
+                fullName: true,
+                email: true,
+                title: true,
+                organization: true,
+                stripeCustomerId: true,
+              },
+            },
           },
-        },
-      });
-      if (defaultCourse) targetCourses = [defaultCourse];
-    }
+        }));
 
-    for (const targetCourse of targetCourses) {
-      // Create Enrollment
-      await prisma.enrollment.upsert({
+  if (!paymentRecord) {
+    console.warn(`[Stripe] Paid checkout session ${session.id} has no matching local payment row.`);
+    return null;
+  }
+
+  if (!paymentRecord.userId || !paymentRecord.courseId) {
+    console.warn(`[Stripe] Payment ${paymentRecord.id} missing userId or courseId metadata.`);
+    return null;
+  }
+
+  const chargeDetails = await extractChargeDetailsFromSession(session);
+  const customerId =
+    typeof session.customer === 'string' ? session.customer : paymentRecord.stripeCustomerId;
+  const completedAt = new Date();
+
+  const claim = await prisma.payment.updateMany({
+    where: {
+      id: paymentRecord.id,
+      status: { not: 'COMPLETED' },
+    },
+    data: {
+      status: 'COMPLETED',
+      stripeSessionId: session.id,
+      stripePaymentIntentId: chargeDetails.paymentIntentId,
+      stripeCustomerId: customerId,
+      paymentMethod: chargeDetails.paymentMethod,
+      cardLast4: chargeDetails.cardLast4,
+      receiptUrl: chargeDetails.receiptUrl,
+      paidAt: completedAt,
+      failureReason: null,
+    },
+  });
+
+  if (claim.count === 0) {
+    const [latestPayment, existingEnrollment] = await Promise.all([
+      prisma.payment.findUnique({
+        where: { id: paymentRecord.id },
+        include: {
+          course: { select: { id: true, title: true, duration: true } },
+          user: { select: { fullName: true, email: true, title: true, organization: true } },
+        },
+      }),
+      prisma.enrollment.findUnique({
         where: {
           userId_courseId: {
-            userId: user.id,
-            courseId: targetCourse.id,
+            userId: paymentRecord.userId!,
+            courseId: paymentRecord.courseId!,
           },
         },
-        update: { status: 'ACTIVE' },
-        create: {
-          userId: user.id,
-          courseId: targetCourse.id,
-          status: 'ACTIVE',
+      }),
+    ]);
+    return {
+      payment: latestPayment,
+      enrollment: existingEnrollment,
+      newlyCompleted: false,
+    };
+  }
+
+  const firstModule =
+    prefetchedFirstModule !== undefined
+      ? prefetchedFirstModule
+      : await prisma.module.findFirst({
+          where: { courseId: paymentRecord.courseId! },
+          orderBy: { order: 'asc' },
+          select: { id: true },
+        });
+
+  const batchOps: Array<any> = [
+    prisma.enrollment.upsert({
+      where: {
+        userId_courseId: {
+          userId: paymentRecord.userId!,
+          courseId: paymentRecord.courseId!,
         },
+      },
+      update: { status: 'ACTIVE' },
+      create: {
+        userId: paymentRecord.userId!,
+        courseId: paymentRecord.courseId!,
+        status: 'ACTIVE',
+      },
+    }),
+  ];
+
+  if (firstModule) {
+    batchOps.push(
+      prisma.courseProgress.upsert({
+        where: {
+          userId_moduleId: {
+            userId: paymentRecord.userId!,
+            moduleId: firstModule.id,
+          },
+        },
+        update: {},
+        create: {
+          userId: paymentRecord.userId!,
+          moduleId: firstModule.id,
+          isCompleted: false,
+          lastVideoTimestamp: 0,
+        },
+      })
+    );
+  }
+
+  if (paymentRecord.couponId) {
+    batchOps.push(
+      prisma.couponRedemption.upsert({
+        where: { paymentId: paymentRecord.id },
+        update: {},
+        create: {
+          couponId: paymentRecord.couponId,
+          userId: paymentRecord.userId!,
+          paymentId: paymentRecord.id,
+        },
+      }),
+      prisma.coupon.update({
+        where: { id: paymentRecord.couponId },
+        data: { usedCount: { increment: 1 } },
+      })
+    );
+  }
+
+  const batchResults = await prisma.$transaction(batchOps);
+  const enrollment = batchResults[0];
+
+  const updatedPayment = {
+    ...paymentRecord,
+    status: 'COMPLETED',
+    stripeSessionId: session.id,
+    stripePaymentIntentId: chargeDetails.paymentIntentId,
+    stripeCustomerId: customerId,
+    paymentMethod: chargeDetails.paymentMethod,
+    cardLast4: chargeDetails.cardLast4,
+    receiptUrl: chargeDetails.receiptUrl,
+    paidAt: completedAt,
+    failureReason: null,
+  };
+
+  if (customerId && customerId !== paymentRecord.user?.stripeCustomerId) {
+    prisma.user
+      .update({
+        where: { id: paymentRecord.userId },
+        data: { stripeCustomerId: customerId },
+      })
+      .catch(() => {});
+  }
+
+  sendCoursePurchaseReceiptEmail({
+    email: updatedPayment.email,
+    name: updatedPayment.candidateName,
+    transactionId: updatedPayment.transactionRef,
+    amount: updatedPayment.amount,
+    courseTitle: updatedPayment.course?.title || updatedPayment.tier,
+    date: formatDateEnGb(updatedPayment.paidAt || completedAt),
+    couponCode: updatedPayment.couponCode,
+    discountPercent: updatedPayment.discountPercent,
+    receiptUrl: updatedPayment.receiptUrl,
+  }).catch((err) => {
+    console.warn('⚠️ Failed to dispatch Stripe payment receipt email:', err);
+  });
+
+  return {
+    payment: updatedPayment,
+    enrollment,
+    newlyCompleted: true,
+  };
+}
+
+/**
+ * Public: Report whether live/test Stripe checkout is enabled or in pre-launch mode
+ */
+export async function getPaymentConfig(_req: Request, res: Response): Promise<void> {
+  sendSuccess(res, getPaymentModeStatus());
+}
+
+/**
+ * Protected: Create a Stripe Checkout Session (or instant 100% coupon unlock) for an authenticated student
+ */
+export async function createCheckoutSessionHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.userId) {
+      sendError(res, 'Authentication required to complete enrollment.', 401);
+      return;
+    }
+
+    const modeStatus = getPaymentModeStatus();
+    if (!modeStatus.paymentsEnabled) {
+      sendError(res, 'Online course payments are not open yet (Launching in January 2027).', 503);
+      return;
+    }
+
+    const parsed = checkoutSessionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      sendError(res, parsed.error.issues.map((i) => i.message).join(', '), 400);
+      return;
+    }
+
+    const { courseId, couponCode } = parsed.data;
+
+    // Run independent DB lookups concurrently to minimize checkout initialization latency
+    const [course, existingEnrollment, userRecord] = await Promise.all([
+      prisma.course.findUnique({
+        where: { id: courseId },
+      }),
+      prisma.enrollment.findUnique({
+        where: {
+          userId_courseId: {
+            userId: authUser.userId,
+            courseId,
+          },
+        },
+      }),
+      prisma.user.findUnique({
+        where: { id: authUser.userId },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          stripeCustomerId: true,
+        },
+      }),
+    ]);
+
+    if (!course || course.status !== 'PUBLISHED') {
+      sendError(res, 'The requested course is not available for enrollment.', 404);
+      return;
+    }
+
+    if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
+      sendError(res, 'You are already enrolled in this course.', 400);
+      return;
+    }
+
+    if (!userRecord) {
+      sendError(res, 'Student account not found.', 404);
+      return;
+    }
+
+    const currency = (course.currency || 'GBP').toUpperCase();
+    const originalAmountMinor = toMinorUnits(Number(course.fee), currency);
+    let discountAmountMinor = 0;
+    let finalAmountMinor = originalAmountMinor;
+    let appliedCouponId: string | null = null;
+    let appliedCouponCode: string | null = null;
+    let appliedDiscountPercent: number | null = null;
+
+    if (couponCode && couponCode.trim()) {
+      const couponEval = await validateCouponForUser({
+        code: couponCode,
+        courseId: course.id,
+        userId: userRecord.id,
       });
 
-      if (targetCourse.modules.length > 0) {
-        const firstModule = targetCourse.modules[0];
-        const existingProgress = await prisma.courseProgress.findUnique({
-          where: {
-            userId_moduleId: {
-              userId: user.id,
-              moduleId: firstModule.id,
-            },
+      if (!couponEval.valid) {
+        sendError(res, couponEval.error || 'Invalid coupon code.', 400);
+        return;
+      }
+
+      discountAmountMinor = couponEval.discountAmountMinor || 0;
+      finalAmountMinor = couponEval.finalAmountMinor ?? originalAmountMinor;
+      appliedCouponId = couponEval.couponId || null;
+      appliedCouponCode = couponEval.code || null;
+      appliedDiscountPercent = couponEval.discountPercent ?? null;
+    }
+
+    const formattedFinalAmount = formatMoney(finalAmountMinor, currency);
+    const txnRef = generateTransactionRef(finalAmountMinor === 0 ? 'VA-CPN' : 'VA-STR');
+
+    // 100% Discount Coupon -> Server-verified direct grant without charging £0.00 on Stripe
+    if (finalAmountMinor === 0 && appliedCouponId && appliedCouponCode) {
+      const unlockResult = await prisma.$transaction(async (tx) => {
+        const payment = await tx.payment.create({
+          data: {
+            transactionRef: txnRef,
+            userId: userRecord.id,
+            courseId: course.id,
+            candidateName: userRecord.fullName,
+            email: userRecord.email,
+            tier: `${course.title} (${formatMoney(originalAmountMinor, currency)})`,
+            amount: formattedFinalAmount,
+            currency,
+            originalAmountMinor,
+            discountAmountMinor,
+            amountMinor: 0,
+            paymentMethod: `100% Coupon (${appliedCouponCode})`,
+            cardLast4: null,
+            status: 'COMPLETED',
+            couponId: appliedCouponId,
+            couponCode: appliedCouponCode,
+            discountPercent: appliedDiscountPercent,
+            paidAt: new Date(),
           },
         });
 
-        if (!existingProgress) {
-          await prisma.courseProgress.create({
-            data: {
-              userId: user.id,
-              moduleId: firstModule.id,
-              isCompleted: false,
-              lastVideoTimestamp: 0,
-            },
-          });
-          console.log(`📚 Auto-enrolled student in Module 1 of: ${targetCourse.title}`);
-        }
-      }
+        const enrollment = await activateEnrollmentForPayment(tx, userRecord.id, course.id);
+        await recordCouponRedemption(tx, appliedCouponId!, userRecord.id, payment.id);
+        return { payment, enrollment };
+      });
+
+      sendCoursePurchaseReceiptEmail({
+        email: userRecord.email,
+        name: userRecord.fullName,
+        transactionId: txnRef,
+        amount: formattedFinalAmount,
+        courseTitle: course.title,
+        date: formatDateEnGb(),
+        couponCode: appliedCouponCode,
+        discountPercent: appliedDiscountPercent,
+      }).catch((err) => {
+        console.warn('⚠️ Failed to dispatch free-coupon enrollment receipt email:', err);
+      });
+
+      sendSuccess(
+        res,
+        {
+          freeUnlock: true,
+          payment: unlockResult.payment,
+          enrollment: unlockResult.enrollment,
+        },
+        'Course unlocked with 100% discount coupon!',
+        201
+      );
+      return;
     }
 
-    const primaryCourse = targetCourses[0] || null;
-    const allCourseTitles = targetCourses.map((c) => c.title).join(', ');
-
-    // Authoritative backend revalidation of tuition total based on database prices
-    const authoritativeTotal = targetCourses.reduce((sum, c) => sum + (Number(c.fee) || 0), 0);
-    const authoritativeCurrency = primaryCourse?.currency || currency || 'GBP';
-    const sym = authoritativeCurrency === 'USD' ? '$' : authoritativeCurrency === 'EUR' ? '€' : '£';
-    const serverValidatedAmount = authoritativeTotal > 0
-      ? `${sym}${authoritativeTotal.toFixed(2)}`
-      : (amount || '£750.00');
-
-    // 4. Record Payment Transaction in Database
-    const payment = await prisma.payment.create({
-      data: {
-        transactionRef: txnId,
-        userId: user.id,
-        courseId: primaryCourse?.id || null,
-        candidateName: fullName.trim(),
-        email: normalizedEmail,
-        tier: tier || (allCourseTitles ? `${allCourseTitles} (${serverValidatedAmount})` : 'Virtual Autopsy Online Fellowship (£750)'),
-        amount: serverValidatedAmount,
-        currency: authoritativeCurrency,
-        paymentMethod: 'Stripe Credit Card',
-        cardLast4: cardLast4 || '4242',
-        status: 'COMPLETED',
-      },
+    // Standard Paid Stripe Checkout Session — pre-generate paymentId so we skip redundant customer retrieve & payment update round-trips
+    const pregeneratedPaymentId = crypto.randomUUID();
+    const session = await createCourseCheckoutSession({
+      paymentId: pregeneratedPaymentId,
+      userId: userRecord.id,
+      courseId: course.id,
+      courseTitle: course.title,
+      courseDescription: course.shortDescription || course.description,
+      currency,
+      finalAmountMinor,
+      customerId: userRecord.stripeCustomerId,
+      customerEmail: userRecord.email,
+      couponId: appliedCouponId,
+      couponCode: appliedCouponCode,
+      discountPercent: appliedDiscountPercent,
     });
 
-    console.log(`💳 Recorded Payment: ${payment.transactionRef} for ${payment.email} - ${payment.amount}`);
+    try {
+      await prisma.payment.create({
+        data: {
+          id: pregeneratedPaymentId,
+          transactionRef: txnRef,
+          userId: userRecord.id,
+          courseId: course.id,
+          candidateName: userRecord.fullName,
+          email: userRecord.email,
+          tier: `${course.title} (${formatMoney(originalAmountMinor, currency)})`,
+          amount: formattedFinalAmount,
+          currency,
+          originalAmountMinor,
+          discountAmountMinor,
+          amountMinor: finalAmountMinor,
+          paymentMethod: 'Stripe Checkout',
+          cardLast4: null,
+          status: 'PENDING',
+          stripeSessionId: session.id,
+          stripeCustomerId:
+            typeof session.customer === 'string' ? session.customer : userRecord.stripeCustomerId,
+          couponId: appliedCouponId,
+          couponCode: appliedCouponCode,
+          discountPercent: appliedDiscountPercent,
+        },
+      });
+    } catch (dbErr) {
+      getStripeClient()
+        .checkout.sessions.expire(session.id)
+        .catch(() => {});
+      throw dbErr;
+    }
 
-    // 5. Send Welcome & Receipt Transactional Email
-    const courseTitle = allCourseTitles || primaryCourse?.title || 'Basic Virtual Autopsy – An Online Introduction';
-    const formattedDate = new Date().toLocaleDateString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
+    sendSuccess(res, {
+      freeUnlock: false,
+      checkoutUrl: session.url,
+      sessionId: session.id,
+      paymentId: pregeneratedPaymentId,
     });
-
-    sendWelcomeAndReceiptEmail({
-      email: normalizedEmail,
-      name: fullName.trim(),
-      temporaryPassword,
-      transactionId: txnId,
-      amount: serverValidatedAmount,
-      courseTitle,
-      date: formattedDate,
-    }).catch((emailErr) => {
-      console.warn('⚠️ Asynchronous email dispatch error:', emailErr);
-    });
-
-    // Clear verified registration OTP
-    clearRegistrationOtp(normalizedEmail);
-
-    // 6. Return response
-    sendSuccess(
-      res,
-      {
-        user: {
-          id: user.id,
-          email: user.email,
-          fullName: user.fullName,
-          role: user.role,
-          title: user.title,
-          organization: user.organization,
-          mustChangePassword: true,
-          isTemporaryPassword: true,
-        },
-        payment: {
-          id: payment.id,
-          transactionRef: payment.transactionRef,
-          amount: payment.amount,
-          status: payment.status,
-          createdAt: payment.createdAt,
-        },
-        credentials: {
-          email: user.email,
-        },
-      },
-      'Registration, payment, and student enrollment completed successfully.',
-      201
-    );
   } catch (error: any) {
-    console.error('Error in completeRegistrationAndPayment:', error);
-    sendError(res, error.message || 'Internal server error processing registration payment.', 500);
+    console.error('Error creating Stripe Checkout session:', error);
+    sendError(res, error.message || 'Unable to initialize Stripe Checkout.', 500);
   }
+}
+
+/**
+ * Protected: Verify a returned Stripe Checkout session and ensure immediate fulfillment
+ */
+export async function verifyCheckoutSessionHandler(req: Request, res: Response): Promise<void> {
+  try {
+    const authUser = (req as any).user;
+    const sessionId = String(req.params.sessionId || '').trim();
+    const courseIdHint = typeof req.query.courseId === 'string' ? req.query.courseId.trim() : '';
+    if (!sessionId) {
+      sendError(res, 'Stripe session ID is required.', 400);
+      return;
+    }
+
+    const receiptInclude = {
+      course: { select: { id: true, title: true, duration: true } },
+      user: {
+        select: {
+          fullName: true,
+          email: true,
+          title: true,
+          organization: true,
+          stripeCustomerId: true,
+        },
+      },
+    } as const;
+
+    // Fetch Stripe session, local payment record, and first module concurrently
+    const [session, bySession, prefetchedFirstModule] = await Promise.all([
+      retrieveCheckoutSession(sessionId),
+      prisma.payment.findUnique({
+        where: { stripeSessionId: sessionId },
+        include: receiptInclude,
+      }),
+      courseIdHint
+        ? prisma.module.findFirst({
+            where: { courseId: courseIdHint },
+            orderBy: { order: 'asc' },
+            select: { id: true },
+          })
+        : Promise.resolve(undefined),
+    ]);
+
+    const paymentIdHint = session.metadata?.paymentId || session.client_reference_id;
+    const payment =
+      bySession ||
+      (paymentIdHint
+        ? await prisma.payment.findUnique({
+            where: { id: paymentIdHint },
+            include: receiptInclude,
+          })
+        : null);
+
+    if (!payment) {
+      sendError(res, 'Payment record for this checkout session was not found.', 404);
+      return;
+    }
+
+    if (payment.userId !== authUser?.userId && authUser?.role !== 'ADMIN') {
+      sendError(res, 'Forbidden: you do not have permission to verify this payment session.', 403);
+      return;
+    }
+
+    if (payment.status === 'COMPLETED') {
+      sendSuccess(res, {
+        status: 'COMPLETED',
+        payment,
+        enrollment: null,
+      });
+      return;
+    }
+
+    if (session.payment_status === 'paid') {
+      const fulfilled = await fulfillPaidCheckoutSession(session, payment, prefetchedFirstModule);
+      sendSuccess(res, {
+        status: 'COMPLETED',
+        payment: fulfilled?.payment || payment,
+        enrollment: fulfilled?.enrollment || null,
+      });
+      return;
+    }
+
+    if (session.status === 'expired' && payment.status === 'PENDING') {
+      const failed = await prisma.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: 'FAILED',
+          failureReason: 'Stripe Checkout session expired before payment completion.',
+        },
+      });
+      sendSuccess(res, { status: 'FAILED', payment: failed, enrollment: null });
+      return;
+    }
+
+    sendSuccess(res, {
+      status: payment.status,
+      payment,
+      enrollment: null,
+    });
+  } catch (error: any) {
+    console.error('Error verifying Stripe checkout session:', error);
+    sendError(res, error.message || 'Failed to verify Stripe payment status.', 500);
+  }
+}
+
+/**
+ * Stripe Webhook Handler (must be mounted with express.raw({ type: 'application/json' }))
+ */
+export async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
+  const sig = req.headers['stripe-signature'];
+  if (!sig || typeof sig !== 'string') {
+    res.status(400).json({ success: false, message: 'Missing stripe-signature header.' });
+    return;
+  }
+
+  if (!Buffer.isBuffer(req.body)) {
+    res.status(400).json({ success: false, message: 'Webhook requires raw request body.' });
+    return;
+  }
+
+  let event: Stripe.Event;
+  try {
+    event = constructWebhookEvent(req.body, sig);
+  } catch (err: any) {
+    console.error('❌ [Stripe Webhook] Signature verification failed:', err.message);
+    res.status(400).json({ success: false, message: `Webhook Error: ${err.message}` });
+    return;
+  }
+
+  try {
+    switch (event.type) {
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded': {
+        const session = event.data.object as Stripe.Checkout.Session;
+        if (session.payment_status === 'paid') {
+          await fulfillPaidCheckoutSession(session);
+        }
+        break;
+      }
+
+      case 'checkout.session.expired':
+      case 'checkout.session.async_payment_failed': {
+        const session = event.data.object as Stripe.Checkout.Session;
+        const reason =
+          event.type === 'checkout.session.expired'
+            ? 'Checkout session expired.'
+            : 'Asynchronous payment failed.';
+        await prisma.payment.updateMany({
+          where: {
+            OR: [
+              { stripeSessionId: session.id },
+              ...(session.metadata?.paymentId ? [{ id: session.metadata.paymentId }] : []),
+            ],
+            status: 'PENDING',
+          },
+          data: {
+            status: 'FAILED',
+            failureReason: reason,
+          },
+        });
+        break;
+      }
+
+      case 'payment_intent.payment_failed': {
+        const pi = event.data.object as Stripe.PaymentIntent;
+        const reason = pi.last_payment_error?.message || 'Payment authorization failed.';
+        await prisma.payment.updateMany({
+          where: {
+            OR: [
+              { stripePaymentIntentId: pi.id },
+              ...(pi.metadata?.paymentId ? [{ id: pi.metadata.paymentId }] : []),
+            ],
+            status: 'PENDING',
+          },
+          data: {
+            status: 'FAILED',
+            stripePaymentIntentId: pi.id,
+            failureReason: reason,
+          },
+        });
+        break;
+      }
+
+      case 'charge.refunded': {
+        // Non-refundable course policy: update financial ledger if manually refunded in Stripe Dashboard,
+        // leaving enrollment access intact unless changed manually by an administrator.
+        const charge = event.data.object as Stripe.Charge;
+        const piId =
+          typeof charge.payment_intent === 'string'
+            ? charge.payment_intent
+            : charge.payment_intent?.id;
+        if (piId && charge.refunded) {
+          await prisma.payment.updateMany({
+            where: {
+              stripePaymentIntentId: piId,
+              status: 'COMPLETED',
+            },
+            data: {
+              status: 'REFUNDED',
+            },
+          });
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+
+    res.status(200).json({ received: true });
+  } catch (error: any) {
+    console.error(`❌ [Stripe Webhook] Failed handling ${event.type}:`, error);
+    res.status(500).json({ success: false, message: 'Webhook handler error.' });
+  }
+}
+
+/**
+ * Legacy Dummy Endpoints — explicitly disabled for payment security
+ */
+export async function completeRegistrationAndPayment(_req: Request, res: Response): Promise<void> {
+  sendError(
+    res,
+    'Legacy registration payment is retired. Register via OTP verification and pay inside Student Portal.',
+    410
+  );
+}
+
+export async function purchaseCourseForExistingUser(_req: Request, res: Response): Promise<void> {
+  sendError(
+    res,
+    'Direct mock purchases are disabled. Please initiate checkout via /api/payments/checkout-session.',
+    410
+  );
 }
 
 export async function getAdminPayments(_req: Request, res: Response): Promise<void> {
@@ -339,22 +847,46 @@ export async function getAdminPayments(_req: Request, res: Response): Promise<vo
             role: true,
           },
         },
+        course: {
+          select: {
+            id: true,
+            title: true,
+          },
+        },
       },
     });
 
-    // Calculate revenue stats
-    const completedPayments = payments.filter((p) => p.status === 'COMPLETED');
-    const totalAmount = completedPayments.reduce((acc, p) => {
-      const numericVal = parseFloat(p.amount.replace(/[^0-9.]/g, '')) || 0;
-      return acc + numericVal;
-    }, 0);
+    const sumAmount = (rows: typeof payments) =>
+      rows.reduce((acc, p) => {
+        if (typeof p.amountMinor === 'number') {
+          return acc + p.amountMinor / 100;
+        }
+        const numericVal = parseFloat(p.amount.replace(/[^0-9.]/g, '')) || 0;
+        return acc + numericVal;
+      }, 0);
 
-    const formattedRevenue = `£${totalAmount.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const completedPayments = payments.filter((p) => p.status === 'COMPLETED');
+    const pendingPayments = payments.filter((p) => p.status === 'PENDING');
+    const failedPayments = payments.filter((p) => p.status === 'FAILED');
+    const refundedPayments = payments.filter((p) => p.status === 'REFUNDED');
+
+    const totalRevenue = `£${sumAmount(completedPayments).toLocaleString('en-GB', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+    const pendingAmount = `£${sumAmount(pendingPayments).toLocaleString('en-GB', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
 
     sendSuccess(res, {
       payments,
-      totalRevenue: formattedRevenue,
+      totalRevenue,
+      pendingAmount,
       completedCount: completedPayments.length,
+      pendingCount: pendingPayments.length,
+      failedCount: failedPayments.length,
+      refundedCount: refundedPayments.length,
       totalCount: payments.length,
     });
   } catch (error: any) {
@@ -363,21 +895,83 @@ export async function getAdminPayments(_req: Request, res: Response): Promise<vo
   }
 }
 
+const RECEIPT_PAYMENT_SELECT = {
+  id: true,
+  transactionRef: true,
+  userId: true,
+  courseId: true,
+  candidateName: true,
+  email: true,
+  tier: true,
+  amount: true,
+  currency: true,
+  originalAmountMinor: true,
+  discountAmountMinor: true,
+  amountMinor: true,
+  paymentMethod: true,
+  cardLast4: true,
+  status: true,
+  couponCode: true,
+  discountPercent: true,
+  paidAt: true,
+  createdAt: true,
+  course: {
+    select: {
+      id: true,
+      title: true,
+      duration: true,
+      fee: true,
+      currency: true,
+    },
+  },
+  user: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+      title: true,
+      organization: true,
+    },
+  },
+} as const;
+
+export async function getMyPaymentReceipts(req: Request, res: Response): Promise<void> {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.userId) {
+      sendError(res, 'Authentication required to view receipts.', 401);
+      return;
+    }
+
+    const receipts = await prisma.payment.findMany({
+      where: {
+        userId: authUser.userId,
+        status: { in: ['COMPLETED', 'REFUNDED'] },
+      },
+      orderBy: [{ paidAt: 'desc' }, { createdAt: 'desc' }],
+      select: RECEIPT_PAYMENT_SELECT,
+    });
+
+    sendSuccess(res, { receipts });
+  } catch (error: any) {
+    console.error('Error fetching student receipts:', error);
+    sendError(res, error.message || 'Failed to fetch payment receipts.', 500);
+  }
+}
+
 export async function getPaymentReceipt(req: Request, res: Response): Promise<void> {
-  const transactionRef = String(req.params.transactionRef);
+  const transactionRef = String(req.params.transactionRef || '').trim();
 
   try {
+    const authUser = (req as any).user;
+    if (!authUser?.userId) {
+      sendError(res, 'Authentication required to view receipt.', 401);
+      return;
+    }
+
     const payment = await prisma.payment.findUnique({
       where: { transactionRef },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-          },
-        },
-      },
+      select: RECEIPT_PAYMENT_SELECT,
     });
 
     if (!payment) {
@@ -385,172 +979,14 @@ export async function getPaymentReceipt(req: Request, res: Response): Promise<vo
       return;
     }
 
+    if (payment.userId !== authUser.userId && authUser.role !== 'ADMIN') {
+      sendError(res, 'Forbidden: you do not have permission to view this receipt.', 403);
+      return;
+    }
+
     sendSuccess(res, payment);
   } catch (error: any) {
     console.error('Error fetching payment receipt:', error);
     sendError(res, error.message || 'Failed to fetch receipt.', 500);
-  }
-}
-
-const purchaseCourseSchema = z.object({
-  courseId: z.string().min(1, 'Course ID is required'),
-  cardLast4: z.string().optional().default('4242'),
-  paymentMethod: z.string().optional().default('Stripe Credit Card'),
-});
-
-export async function purchaseCourseForExistingUser(req: Request, res: Response): Promise<void> {
-  try {
-    const user = (req as any).user;
-    if (!user || !user.userId) {
-      sendError(res, 'Authentication required to purchase courses.', 401);
-      return;
-    }
-
-    const parsed = purchaseCourseSchema.safeParse(req.body);
-    if (!parsed.success) {
-      sendError(res, 'Validation failed: ' + parsed.error.issues.map((i) => i.message).join(', '), 400);
-      return;
-    }
-
-    const { courseId, cardLast4, paymentMethod } = parsed.data;
-
-    // 1. Check if course exists and is published
-    const course = await prisma.course.findUnique({
-      where: { id: courseId },
-      include: {
-        modules: {
-          orderBy: { order: 'asc' },
-          take: 1,
-        },
-      },
-    });
-
-    if (!course || course.status !== 'PUBLISHED') {
-      sendError(res, 'The requested course is not available for enrollment.', 404);
-      return;
-    }
-
-    // 2. Check if user is already enrolled
-    const existingEnrollment = await prisma.enrollment.findUnique({
-      where: {
-        userId_courseId: {
-          userId: user.userId,
-          courseId: course.id,
-        },
-      },
-    });
-
-    if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
-      sendError(res, 'You are already enrolled in this course.', 400);
-      return;
-    }
-
-    // 3. Fetch user details for payment receipt
-    const userRecord = await prisma.user.findUnique({
-      where: { id: user.userId },
-    });
-
-    if (!userRecord) {
-      sendError(res, 'User record not found.', 404);
-      return;
-    }
-
-    const txnId = `VA-TXN-${Math.floor(100000 + Math.random() * 900000)}`;
-
-    // 4. Create Payment Record
-    const cur = course.currency || 'GBP';
-    const sym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : '£';
-    const formattedAmount = `${sym}${course.fee.toFixed(2)}`;
-
-    const payment = await prisma.payment.create({
-      data: {
-        transactionRef: txnId,
-        userId: userRecord.id,
-        courseId: course.id,
-        candidateName: userRecord.fullName,
-        email: userRecord.email,
-        tier: `${course.title} (${formattedAmount})`,
-        amount: formattedAmount,
-        currency: cur,
-        paymentMethod: paymentMethod || 'Stripe Credit Card',
-        cardLast4: cardLast4 || '4242',
-        status: 'COMPLETED',
-      },
-    });
-
-    // 5. Create or activate Enrollment
-    const enrollment = await prisma.enrollment.upsert({
-      where: {
-        userId_courseId: {
-          userId: userRecord.id,
-          courseId: course.id,
-        },
-      },
-      update: {
-        status: 'ACTIVE',
-      },
-      create: {
-        userId: userRecord.id,
-        courseId: course.id,
-        status: 'ACTIVE',
-      },
-    });
-
-    // 6. Initialize Module 1 progress if available
-    if (course.modules.length > 0) {
-      const firstModule = course.modules[0];
-      await prisma.courseProgress.upsert({
-        where: {
-          userId_moduleId: {
-            userId: userRecord.id,
-            moduleId: firstModule.id,
-          },
-        },
-        update: {},
-        create: {
-          userId: userRecord.id,
-          moduleId: firstModule.id,
-          isCompleted: false,
-          lastVideoTimestamp: 0,
-        },
-      });
-    }
-
-    console.log(`🎉 Student ${userRecord.email} successfully enrolled in ${course.title} (Fee: ${formattedAmount})`);
-
-    const formattedDate = new Date().toLocaleDateString('en-GB', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-
-    sendCoursePurchaseReceiptEmail({
-      email: userRecord.email,
-      name: userRecord.fullName,
-      transactionId: txnId,
-      amount: formattedAmount,
-      courseTitle: course.title,
-      date: formattedDate,
-    }).catch((emailErr) => {
-      console.warn('⚠️ Course purchase receipt email error:', emailErr);
-    });
-
-    sendSuccess(
-      res,
-      {
-        enrollment,
-        payment,
-        course: {
-          id: course.id,
-          title: course.title,
-          fee: course.fee,
-        },
-      },
-      'Course purchased and enrollment activated successfully!',
-      201
-    );
-  } catch (error: any) {
-    console.error('Error purchasing course:', error);
-    sendError(res, error.message || 'Failed to complete course purchase.', 500);
   }
 }

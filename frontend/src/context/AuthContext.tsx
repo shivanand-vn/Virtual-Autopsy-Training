@@ -127,7 +127,20 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   useEffect(() => {
-    refreshUser();
+    const isPaymentReturn =
+      typeof window !== 'undefined' &&
+      window.location.pathname.startsWith('/payment/success') &&
+      Boolean(initialUser && initialToken);
+
+    const verifyTimer = isPaymentReturn
+      ? window.setTimeout(() => {
+          refreshUser();
+        }, 1200)
+      : undefined;
+
+    if (!isPaymentReturn) {
+      refreshUser();
+    }
 
     const handleLogoutEvent = () => {
       setUser(null);
@@ -147,6 +160,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     window.addEventListener('storage', handleStorageChange);
 
     return () => {
+      if (verifyTimer) window.clearTimeout(verifyTimer);
       window.removeEventListener('auth-logout', handleLogoutEvent);
       window.removeEventListener('storage', handleStorageChange);
     };

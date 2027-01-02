@@ -19,6 +19,9 @@ import { PrivacyPolicyPage } from './pages/student/PrivacyPolicy';
 import { TermsConditionsPage } from './pages/student/TermsConditions';
 import { RefundPolicyPage } from './pages/student/RefundPolicy';
 import { PaymentPage } from './pages/student/Payment';
+import { PaymentSuccessPage } from './pages/student/PaymentSuccess';
+import { ReceiptPage } from './pages/student/Receipt';
+import { ReceiptsPage } from './pages/student/Receipts';
 import { ForgotPasswordPage } from './pages/student/ForgotPassword';
 import { ChangePasswordPage } from './pages/student/ChangePassword';
 import { DashboardPage } from './pages/student/Dashboard';
@@ -95,6 +98,30 @@ export const App: React.FC = () => {
                         element={
                           <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
                             <PaymentPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/payment/success"
+                        element={
+                          <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
+                            <PaymentSuccessPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/receipt/:transactionRef"
+                        element={
+                          <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
+                            <ReceiptPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/receipts"
+                        element={
+                          <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
+                            <ReceiptsPage />
                           </ProtectedRoute>
                         }
                       />
@@ -395,6 +422,10 @@ export const App: React.FC = () => {
                             <AdminPaymentsPage />
                           </ProtectedRoute>
                         }
+                      />
+                      <Route
+                        path="/admin/coupons"
+                        element={<Navigate to="/admin/payments" replace />}
                       />
                       <Route
                         path="/admin/certificates"

@@ -87,7 +87,10 @@ export function getStripeClient(): Stripe {
     throw new Error('Stripe is not configured yet (STRIPE_SECRET_KEY is missing).');
   }
   if (!stripeClient || cachedSecretKey !== key) {
-    stripeClient = new Stripe(key);
+    stripeClient = new Stripe(key, {
+      timeout: 10000,
+      maxNetworkRetries: 1,
+    });
     cachedSecretKey = key;
   }
   return stripeClient;
@@ -143,6 +146,7 @@ export async function createCourseCheckoutSession({
   currency,
   finalAmountMinor,
   customerId,
+  customerEmail,
   couponId,
   couponCode,
   discountPercent,
@@ -154,7 +158,8 @@ export async function createCourseCheckoutSession({
   courseDescription?: string | null;
   currency: string;
   finalAmountMinor: number;
-  customerId: string;
+  customerId?: string | null;
+  customerEmail?: string;
   couponId?: string | null;
   couponCode?: string | null;
   discountPercent?: number | null;
@@ -177,9 +182,8 @@ export async function createCourseCheckoutSession({
 
   const expiresAt = Math.floor(Date.now() / 1000) + 30 * 60;
 
-  return stripe.checkout.sessions.create({
+  const basePayload: Stripe.Checkout.SessionCreateParams = {
     mode: 'payment',
-    customer: customerId,
     allow_promotion_codes: false,
     client_reference_id: paymentId,
     expires_at: expiresAt,
@@ -202,6 +206,26 @@ export async function createCourseCheckoutSession({
     },
     success_url: `${env.FRONTEND_URL}/payment/success?session_id={CHECKOUT_SESSION_ID}&courseId=${encodeURIComponent(courseId)}`,
     cancel_url: `${env.FRONTEND_URL}/payment/${encodeURIComponent(courseId)}?canceled=true`,
+  };
+
+  if (customerId) {
+    try {
+      return await stripe.checkout.sessions.create({
+        ...basePayload,
+        customer: customerId,
+      });
+    } catch (err: any) {
+      // Stale customer ID (e.g., switched Test/Live account): seamlessly create new Customer during Checkout
+      if (err?.code !== 'resource_missing' && err?.statusCode !== 404) {
+        throw err;
+      }
+    }
+  }
+
+  return stripe.checkout.sessions.create({
+    ...basePayload,
+    ...(customerEmail ? { customer_email: customerEmail } : {}),
+    customer_creation: 'always',
   });
 }
 

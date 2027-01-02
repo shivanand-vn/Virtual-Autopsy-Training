@@ -20,6 +20,8 @@ import { TermsConditionsPage } from './pages/student/TermsConditions';
 import { RefundPolicyPage } from './pages/student/RefundPolicy';
 import { PaymentPage } from './pages/student/Payment';
 import { PaymentSuccessPage } from './pages/student/PaymentSuccess';
+import { ReceiptPage } from './pages/student/Receipt';
+import { ReceiptsPage } from './pages/student/Receipts';
 import { ForgotPasswordPage } from './pages/student/ForgotPassword';
 import { ChangePasswordPage } from './pages/student/ChangePassword';
 import { DashboardPage } from './pages/student/Dashboard';
@@ -104,6 +106,22 @@ export const App: React.FC = () => {
                         element={
                           <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
                             <PaymentSuccessPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/receipt/:transactionRef"
+                        element={
+                          <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
+                            <ReceiptPage />
+                          </ProtectedRoute>
+                        }
+                      />
+                      <Route
+                        path="/receipts"
+                        element={
+                          <ProtectedRoute allowedRoles={['STUDENT', 'ADMIN']}>
+                            <ReceiptsPage />
                           </ProtectedRoute>
                         }
                       />

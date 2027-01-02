@@ -212,6 +212,12 @@ async function runTests() {
     });
     assert(legacyRes.status === 410, 'Retired /api/payments/complete-registration returns 410 Gone');
 
+    const unauthReceipt = await fetch(`${baseUrl}/api/payments/receipt/VA-STR-TEST`);
+    assert(unauthReceipt.status === 401, 'GET /api/payments/receipt/:ref requires authentication');
+
+    const unauthMyReceipts = await fetch(`${baseUrl}/api/payments/my-receipts`);
+    assert(unauthMyReceipts.status === 401, 'GET /api/payments/my-receipts requires authentication');
+
     const badWebhook = await fetch(`${baseUrl}/api/payments/webhook`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

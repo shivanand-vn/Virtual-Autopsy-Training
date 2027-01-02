@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Search,
@@ -9,8 +10,8 @@ import {
   RefreshCw,
   AlertCircle,
   Calendar,
-  ExternalLink,
   Ticket,
+  Receipt,
 } from 'lucide-react';
 import { AdminLayout } from '../../components/admin/AdminLayout';
 import { AdminCouponsManager } from '../../components/admin/AdminCouponsManager';
@@ -431,6 +432,17 @@ export const AdminPaymentsPage: React.FC = () => {
                         <span className="text-[10px] text-slate-400 font-normal block">{dateFormatted}</span>
                       </div>
                     </div>
+                    {p.status?.toUpperCase() === 'COMPLETED' && p.transactionRef && (
+                      <div className="flex justify-end">
+                        <Link
+                          to={`/receipt/${encodeURIComponent(p.transactionRef)}`}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:underline"
+                        >
+                          <Receipt className="w-3 h-3" />
+                          <span>View Receipt</span>
+                        </Link>
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -505,16 +517,14 @@ export const AdminPaymentsPage: React.FC = () => {
                         </td>
                         <td className="py-4 px-4 text-center font-mono font-extrabold text-amber-700 text-sm max-w-0 overflow-hidden">
                           <div className="truncate">{p.amount}</div>
-                          {p.receiptUrl && (
-                            <a
-                              href={p.receiptUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-0.5 text-[10px] font-sans font-bold text-blue-600 hover:underline mt-0.5"
+                          {p.status?.toUpperCase() === 'COMPLETED' && p.transactionRef && (
+                            <Link
+                              to={`/receipt/${encodeURIComponent(p.transactionRef)}`}
+                              className="inline-flex items-center gap-1 text-[10px] font-sans font-bold text-blue-600 hover:underline mt-0.5"
                             >
+                              <Receipt className="w-2.5 h-2.5" />
                               <span>Receipt</span>
-                              <ExternalLink className="w-2.5 h-2.5" />
-                            </a>
+                            </Link>
                           )}
                         </td>
                         <td className="py-4 px-4 text-center text-slate-600 max-w-0 overflow-hidden">

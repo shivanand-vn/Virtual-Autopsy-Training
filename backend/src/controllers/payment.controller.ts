@@ -9,7 +9,6 @@ import {
   constructWebhookEvent,
   createCourseCheckoutSession,
   formatMoney,
-  getOrCreateStripeCustomer,
   getPaymentModeStatus,
   getStripeClient,
   retrieveCheckoutSession,
@@ -170,20 +169,48 @@ async function extractChargeDetailsFromSession(session: Stripe.Checkout.Session)
 
 /**
  * Idempotent fulfillment for a paid Stripe Checkout Session.
- * Safe against concurrent webhook + success redirect calls.
+ * Minimizes sequential DB round-trips using atomic conditional claim + batched $transaction.
  */
-async function fulfillPaidCheckoutSession(session: Stripe.Checkout.Session) {
+async function fulfillPaidCheckoutSession(
+  session: Stripe.Checkout.Session,
+  prefetchedPayment?: any,
+  prefetchedFirstModule?: { id: string } | null
+) {
   const paymentIdHint = session.metadata?.paymentId || session.client_reference_id;
 
-  const paymentRecord = paymentIdHint
-    ? await prisma.payment.findUnique({
-        where: { id: paymentIdHint },
-        include: { course: { select: { id: true, title: true } } },
-      })
-    : await prisma.payment.findUnique({
-        where: { stripeSessionId: session.id },
-        include: { course: { select: { id: true, title: true } } },
-      });
+  const paymentRecord =
+    prefetchedPayment ||
+    (paymentIdHint
+      ? await prisma.payment.findUnique({
+          where: { id: paymentIdHint },
+          include: {
+            course: { select: { id: true, title: true, duration: true } },
+            user: {
+              select: {
+                fullName: true,
+                email: true,
+                title: true,
+                organization: true,
+                stripeCustomerId: true,
+              },
+            },
+          },
+        })
+      : await prisma.payment.findUnique({
+          where: { stripeSessionId: session.id },
+          include: {
+            course: { select: { id: true, title: true, duration: true } },
+            user: {
+              select: {
+                fullName: true,
+                email: true,
+                title: true,
+                organization: true,
+                stripeCustomerId: true,
+              },
+            },
+          },
+        }));
 
   if (!paymentRecord) {
     console.warn(`[Stripe] Paid checkout session ${session.id} has no matching local payment row.`);
@@ -198,86 +225,159 @@ async function fulfillPaidCheckoutSession(session: Stripe.Checkout.Session) {
   const chargeDetails = await extractChargeDetailsFromSession(session);
   const customerId =
     typeof session.customer === 'string' ? session.customer : paymentRecord.stripeCustomerId;
+  const completedAt = new Date();
 
-  const result = await prisma.$transaction(async (tx) => {
-    const claim = await tx.payment.updateMany({
-      where: {
-        id: paymentRecord.id,
-        status: { not: 'COMPLETED' },
-      },
-      data: {
-        status: 'COMPLETED',
-        stripeSessionId: session.id,
-        stripePaymentIntentId: chargeDetails.paymentIntentId,
-        stripeCustomerId: customerId,
-        paymentMethod: chargeDetails.paymentMethod,
-        cardLast4: chargeDetails.cardLast4,
-        receiptUrl: chargeDetails.receiptUrl,
-        paidAt: new Date(),
-        failureReason: null,
-      },
-    });
+  const claim = await prisma.payment.updateMany({
+    where: {
+      id: paymentRecord.id,
+      status: { not: 'COMPLETED' },
+    },
+    data: {
+      status: 'COMPLETED',
+      stripeSessionId: session.id,
+      stripePaymentIntentId: chargeDetails.paymentIntentId,
+      stripeCustomerId: customerId,
+      paymentMethod: chargeDetails.paymentMethod,
+      cardLast4: chargeDetails.cardLast4,
+      receiptUrl: chargeDetails.receiptUrl,
+      paidAt: completedAt,
+      failureReason: null,
+    },
+  });
 
-    const latestPayment = await tx.payment.findUnique({
-      where: { id: paymentRecord.id },
-      include: { course: { select: { id: true, title: true } } },
-    });
-
-    if (claim.count === 0) {
-      const existingEnrollment = await tx.enrollment.findUnique({
+  if (claim.count === 0) {
+    const [latestPayment, existingEnrollment] = await Promise.all([
+      prisma.payment.findUnique({
+        where: { id: paymentRecord.id },
+        include: {
+          course: { select: { id: true, title: true, duration: true } },
+          user: { select: { fullName: true, email: true, title: true, organization: true } },
+        },
+      }),
+      prisma.enrollment.findUnique({
         where: {
           userId_courseId: {
             userId: paymentRecord.userId!,
             courseId: paymentRecord.courseId!,
           },
         },
-      });
-      return {
-        payment: latestPayment,
-        enrollment: existingEnrollment,
-        newlyCompleted: false,
-      };
-    }
-
-    const enrollment = await activateEnrollmentForPayment(
-      tx,
-      paymentRecord.userId!,
-      paymentRecord.courseId!
-    );
-
-    if (paymentRecord.couponId) {
-      await recordCouponRedemption(
-        tx,
-        paymentRecord.couponId,
-        paymentRecord.userId!,
-        paymentRecord.id
-      );
-    }
-
+      }),
+    ]);
     return {
       payment: latestPayment,
-      enrollment,
-      newlyCompleted: true,
+      enrollment: existingEnrollment,
+      newlyCompleted: false,
     };
-  });
-
-  if (result.newlyCompleted && result.payment) {
-    sendCoursePurchaseReceiptEmail({
-      email: result.payment.email,
-      name: result.payment.candidateName,
-      transactionId: result.payment.transactionRef,
-      amount: result.payment.amount,
-      courseTitle: result.payment.course?.title || result.payment.tier,
-      date: formatDateEnGb(result.payment.paidAt || new Date()),
-      couponCode: result.payment.couponCode,
-      discountPercent: result.payment.discountPercent,
-      receiptUrl: result.payment.receiptUrl,
-    }).catch((err) => {
-      console.warn('⚠️ Failed to dispatch Stripe payment receipt email:', err);
-    });
   }
 
-  return result;
+  const firstModule =
+    prefetchedFirstModule !== undefined
+      ? prefetchedFirstModule
+      : await prisma.module.findFirst({
+          where: { courseId: paymentRecord.courseId! },
+          orderBy: { order: 'asc' },
+          select: { id: true },
+        });
+
+  const batchOps: Array<any> = [
+    prisma.enrollment.upsert({
+      where: {
+        userId_courseId: {
+          userId: paymentRecord.userId!,
+          courseId: paymentRecord.courseId!,
+        },
+      },
+      update: { status: 'ACTIVE' },
+      create: {
+        userId: paymentRecord.userId!,
+        courseId: paymentRecord.courseId!,
+        status: 'ACTIVE',
+      },
+    }),
+  ];
+
+  if (firstModule) {
+    batchOps.push(
+      prisma.courseProgress.upsert({
+        where: {
+          userId_moduleId: {
+            userId: paymentRecord.userId!,
+            moduleId: firstModule.id,
+          },
+        },
+        update: {},
+        create: {
+          userId: paymentRecord.userId!,
+          moduleId: firstModule.id,
+          isCompleted: false,
+          lastVideoTimestamp: 0,
+        },
+      })
+    );
+  }
+
+  if (paymentRecord.couponId) {
+    batchOps.push(
+      prisma.couponRedemption.upsert({
+        where: { paymentId: paymentRecord.id },
+        update: {},
+        create: {
+          couponId: paymentRecord.couponId,
+          userId: paymentRecord.userId!,
+          paymentId: paymentRecord.id,
+        },
+      }),
+      prisma.coupon.update({
+        where: { id: paymentRecord.couponId },
+        data: { usedCount: { increment: 1 } },
+      })
+    );
+  }
+
+  const batchResults = await prisma.$transaction(batchOps);
+  const enrollment = batchResults[0];
+
+  const updatedPayment = {
+    ...paymentRecord,
+    status: 'COMPLETED',
+    stripeSessionId: session.id,
+    stripePaymentIntentId: chargeDetails.paymentIntentId,
+    stripeCustomerId: customerId,
+    paymentMethod: chargeDetails.paymentMethod,
+    cardLast4: chargeDetails.cardLast4,
+    receiptUrl: chargeDetails.receiptUrl,
+    paidAt: completedAt,
+    failureReason: null,
+  };
+
+  if (customerId && customerId !== paymentRecord.user?.stripeCustomerId) {
+    prisma.user
+      .update({
+        where: { id: paymentRecord.userId },
+        data: { stripeCustomerId: customerId },
+      })
+      .catch(() => {});
+  }
+
+  sendCoursePurchaseReceiptEmail({
+    email: updatedPayment.email,
+    name: updatedPayment.candidateName,
+    transactionId: updatedPayment.transactionRef,
+    amount: updatedPayment.amount,
+    courseTitle: updatedPayment.course?.title || updatedPayment.tier,
+    date: formatDateEnGb(updatedPayment.paidAt || completedAt),
+    couponCode: updatedPayment.couponCode,
+    discountPercent: updatedPayment.discountPercent,
+    receiptUrl: updatedPayment.receiptUrl,
+  }).catch((err) => {
+    console.warn('⚠️ Failed to dispatch Stripe payment receipt email:', err);
+  });
+
+  return {
+    payment: updatedPayment,
+    enrollment,
+    newlyCompleted: true,
+  };
 }
 
 /**
@@ -312,38 +412,39 @@ export async function createCheckoutSessionHandler(req: Request, res: Response):
 
     const { courseId, couponCode } = parsed.data;
 
-    const course = await prisma.course.findUnique({
-      where: { id: courseId },
-    });
+    // Run independent DB lookups concurrently to minimize checkout initialization latency
+    const [course, existingEnrollment, userRecord] = await Promise.all([
+      prisma.course.findUnique({
+        where: { id: courseId },
+      }),
+      prisma.enrollment.findUnique({
+        where: {
+          userId_courseId: {
+            userId: authUser.userId,
+            courseId,
+          },
+        },
+      }),
+      prisma.user.findUnique({
+        where: { id: authUser.userId },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          stripeCustomerId: true,
+        },
+      }),
+    ]);
 
     if (!course || course.status !== 'PUBLISHED') {
       sendError(res, 'The requested course is not available for enrollment.', 404);
       return;
     }
 
-    const existingEnrollment = await prisma.enrollment.findUnique({
-      where: {
-        userId_courseId: {
-          userId: authUser.userId,
-          courseId: course.id,
-        },
-      },
-    });
-
     if (existingEnrollment && existingEnrollment.status === 'ACTIVE') {
       sendError(res, 'You are already enrolled in this course.', 400);
       return;
     }
-
-    const userRecord = await prisma.user.findUnique({
-      where: { id: authUser.userId },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        stripeCustomerId: true,
-      },
-    });
 
     if (!userRecord) {
       sendError(res, 'Student account not found.', 404);
@@ -437,73 +538,62 @@ export async function createCheckoutSessionHandler(req: Request, res: Response):
       return;
     }
 
-    // Standard Paid Stripe Checkout Session
-    const stripeCustomerId = await getOrCreateStripeCustomer({
+    // Standard Paid Stripe Checkout Session — pre-generate paymentId so we skip redundant customer retrieve & payment update round-trips
+    const pregeneratedPaymentId = crypto.randomUUID();
+    const session = await createCourseCheckoutSession({
+      paymentId: pregeneratedPaymentId,
       userId: userRecord.id,
-      email: userRecord.email,
-      fullName: userRecord.fullName,
-      existingCustomerId: userRecord.stripeCustomerId,
-    });
-
-    const pendingPayment = await prisma.payment.create({
-      data: {
-        transactionRef: txnRef,
-        userId: userRecord.id,
-        courseId: course.id,
-        candidateName: userRecord.fullName,
-        email: userRecord.email,
-        tier: `${course.title} (${formatMoney(originalAmountMinor, currency)})`,
-        amount: formattedFinalAmount,
-        currency,
-        originalAmountMinor,
-        discountAmountMinor,
-        amountMinor: finalAmountMinor,
-        paymentMethod: 'Stripe Checkout',
-        cardLast4: null,
-        status: 'PENDING',
-        stripeCustomerId,
-        couponId: appliedCouponId,
-        couponCode: appliedCouponCode,
-        discountPercent: appliedDiscountPercent,
-      },
+      courseId: course.id,
+      courseTitle: course.title,
+      courseDescription: course.shortDescription || course.description,
+      currency,
+      finalAmountMinor,
+      customerId: userRecord.stripeCustomerId,
+      customerEmail: userRecord.email,
+      couponId: appliedCouponId,
+      couponCode: appliedCouponCode,
+      discountPercent: appliedDiscountPercent,
     });
 
     try {
-      const session = await createCourseCheckoutSession({
-        paymentId: pendingPayment.id,
-        userId: userRecord.id,
-        courseId: course.id,
-        courseTitle: course.title,
-        courseDescription: course.shortDescription || course.description,
-        currency,
-        finalAmountMinor,
-        customerId: stripeCustomerId,
-        couponId: appliedCouponId,
-        couponCode: appliedCouponCode,
-        discountPercent: appliedDiscountPercent,
-      });
-
-      await prisma.payment.update({
-        where: { id: pendingPayment.id },
-        data: { stripeSessionId: session.id },
-      });
-
-      sendSuccess(res, {
-        freeUnlock: false,
-        checkoutUrl: session.url,
-        sessionId: session.id,
-        paymentId: pendingPayment.id,
-      });
-    } catch (stripeErr: any) {
-      await prisma.payment.update({
-        where: { id: pendingPayment.id },
+      await prisma.payment.create({
         data: {
-          status: 'FAILED',
-          failureReason: stripeErr?.message || 'Failed to initialize Stripe Checkout session.',
+          id: pregeneratedPaymentId,
+          transactionRef: txnRef,
+          userId: userRecord.id,
+          courseId: course.id,
+          candidateName: userRecord.fullName,
+          email: userRecord.email,
+          tier: `${course.title} (${formatMoney(originalAmountMinor, currency)})`,
+          amount: formattedFinalAmount,
+          currency,
+          originalAmountMinor,
+          discountAmountMinor,
+          amountMinor: finalAmountMinor,
+          paymentMethod: 'Stripe Checkout',
+          cardLast4: null,
+          status: 'PENDING',
+          stripeSessionId: session.id,
+          stripeCustomerId:
+            typeof session.customer === 'string' ? session.customer : userRecord.stripeCustomerId,
+          couponId: appliedCouponId,
+          couponCode: appliedCouponCode,
+          discountPercent: appliedDiscountPercent,
         },
       });
-      throw stripeErr;
+    } catch (dbErr) {
+      getStripeClient()
+        .checkout.sessions.expire(session.id)
+        .catch(() => {});
+      throw dbErr;
     }
+
+    sendSuccess(res, {
+      freeUnlock: false,
+      checkoutUrl: session.url,
+      sessionId: session.id,
+      paymentId: pregeneratedPaymentId,
+    });
   } catch (error: any) {
     console.error('Error creating Stripe Checkout session:', error);
     sendError(res, error.message || 'Unable to initialize Stripe Checkout.', 500);
@@ -517,23 +607,50 @@ export async function verifyCheckoutSessionHandler(req: Request, res: Response):
   try {
     const authUser = (req as any).user;
     const sessionId = String(req.params.sessionId || '').trim();
+    const courseIdHint = typeof req.query.courseId === 'string' ? req.query.courseId.trim() : '';
     if (!sessionId) {
       sendError(res, 'Stripe session ID is required.', 400);
       return;
     }
 
-    const session = await retrieveCheckoutSession(sessionId);
-    const paymentIdHint = session.metadata?.paymentId || session.client_reference_id;
+    const receiptInclude = {
+      course: { select: { id: true, title: true, duration: true } },
+      user: {
+        select: {
+          fullName: true,
+          email: true,
+          title: true,
+          organization: true,
+          stripeCustomerId: true,
+        },
+      },
+    } as const;
 
-    const payment = paymentIdHint
-      ? await prisma.payment.findUnique({
-          where: { id: paymentIdHint },
-          include: { course: { select: { id: true, title: true } } },
-        })
-      : await prisma.payment.findUnique({
-          where: { stripeSessionId: session.id },
-          include: { course: { select: { id: true, title: true } } },
-        });
+    // Fetch Stripe session, local payment record, and first module concurrently
+    const [session, bySession, prefetchedFirstModule] = await Promise.all([
+      retrieveCheckoutSession(sessionId),
+      prisma.payment.findUnique({
+        where: { stripeSessionId: sessionId },
+        include: receiptInclude,
+      }),
+      courseIdHint
+        ? prisma.module.findFirst({
+            where: { courseId: courseIdHint },
+            orderBy: { order: 'asc' },
+            select: { id: true },
+          })
+        : Promise.resolve(undefined),
+    ]);
+
+    const paymentIdHint = session.metadata?.paymentId || session.client_reference_id;
+    const payment =
+      bySession ||
+      (paymentIdHint
+        ? await prisma.payment.findUnique({
+            where: { id: paymentIdHint },
+            include: receiptInclude,
+          })
+        : null);
 
     if (!payment) {
       sendError(res, 'Payment record for this checkout session was not found.', 404);
@@ -545,8 +662,17 @@ export async function verifyCheckoutSessionHandler(req: Request, res: Response):
       return;
     }
 
+    if (payment.status === 'COMPLETED') {
+      sendSuccess(res, {
+        status: 'COMPLETED',
+        payment,
+        enrollment: null,
+      });
+      return;
+    }
+
     if (session.payment_status === 'paid') {
-      const fulfilled = await fulfillPaidCheckoutSession(session);
+      const fulfilled = await fulfillPaidCheckoutSession(session, payment, prefetchedFirstModule);
       sendSuccess(res, {
         status: 'COMPLETED',
         payment: fulfilled?.payment || payment,
@@ -769,25 +895,92 @@ export async function getAdminPayments(_req: Request, res: Response): Promise<vo
   }
 }
 
+const RECEIPT_PAYMENT_SELECT = {
+  id: true,
+  transactionRef: true,
+  userId: true,
+  courseId: true,
+  candidateName: true,
+  email: true,
+  tier: true,
+  amount: true,
+  currency: true,
+  originalAmountMinor: true,
+  discountAmountMinor: true,
+  amountMinor: true,
+  paymentMethod: true,
+  cardLast4: true,
+  status: true,
+  couponCode: true,
+  discountPercent: true,
+  paidAt: true,
+  createdAt: true,
+  course: {
+    select: {
+      id: true,
+      title: true,
+      duration: true,
+      fee: true,
+      currency: true,
+    },
+  },
+  user: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+      title: true,
+      organization: true,
+    },
+  },
+} as const;
+
+export async function getMyPaymentReceipts(req: Request, res: Response): Promise<void> {
+  try {
+    const authUser = (req as any).user;
+    if (!authUser?.userId) {
+      sendError(res, 'Authentication required to view receipts.', 401);
+      return;
+    }
+
+    const receipts = await prisma.payment.findMany({
+      where: {
+        userId: authUser.userId,
+        status: { in: ['COMPLETED', 'REFUNDED'] },
+      },
+      orderBy: [{ paidAt: 'desc' }, { createdAt: 'desc' }],
+      select: RECEIPT_PAYMENT_SELECT,
+    });
+
+    sendSuccess(res, { receipts });
+  } catch (error: any) {
+    console.error('Error fetching student receipts:', error);
+    sendError(res, error.message || 'Failed to fetch payment receipts.', 500);
+  }
+}
+
 export async function getPaymentReceipt(req: Request, res: Response): Promise<void> {
-  const transactionRef = String(req.params.transactionRef);
+  const transactionRef = String(req.params.transactionRef || '').trim();
 
   try {
+    const authUser = (req as any).user;
+    if (!authUser?.userId) {
+      sendError(res, 'Authentication required to view receipt.', 401);
+      return;
+    }
+
     const payment = await prisma.payment.findUnique({
       where: { transactionRef },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-          },
-        },
-      },
+      select: RECEIPT_PAYMENT_SELECT,
     });
 
     if (!payment) {
       sendError(res, 'Payment transaction not found.', 404);
+      return;
+    }
+
+    if (payment.userId !== authUser.userId && authUser.role !== 'ADMIN') {
+      sendError(res, 'Forbidden: you do not have permission to view this receipt.', 403);
       return;
     }
 

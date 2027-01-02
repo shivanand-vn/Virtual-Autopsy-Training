@@ -557,9 +557,8 @@ export async function sendCoursePurchaseReceiptEmail({
     couponCode && discountPercent
       ? `<tr><td style="padding: 6px 0; color: #64748b;">Discount Applied:</td><td style="padding: 6px 0; color: #15803d; font-weight: 700; text-align: right;">${couponCode} (${discountPercent}% OFF)</td></tr>`
       : '';
-  const receiptButton = receiptUrl
-    ? `<p style="text-align: center; margin: 12px 0 0 0;"><a href="${receiptUrl}" style="color: #1d4ed8; font-size: 13px; font-weight: 600;">View Official Stripe Receipt &rarr;</a></p>`
-    : '';
+  const appReceiptUrl = `${env.FRONTEND_URL}/receipt/${encodeURIComponent(transactionId)}`;
+  const receiptButton = `<p style="text-align: center; margin: 12px 0 0 0;"><a href="${appReceiptUrl}" style="color: #1d4ed8; font-size: 13px; font-weight: 600;">View Official Payment Receipt &rarr;</a></p>`;
   const html = `
     <!DOCTYPE html>
     <html>

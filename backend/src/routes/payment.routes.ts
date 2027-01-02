@@ -3,6 +3,7 @@ import {
   completeRegistrationAndPayment,
   createCheckoutSessionHandler,
   getAdminPayments,
+  getMyPaymentReceipts,
   getPaymentConfig,
   getPaymentReceipt,
   purchaseCourseForExistingUser,
@@ -22,8 +23,11 @@ const router = Router();
 // Public: Payment availability & launch/test/live status
 router.get('/config', getPaymentConfig);
 
-// Public: View single receipt details by transaction reference
-router.get('/receipt/:transactionRef', getPaymentReceipt);
+// Protected: List all receipts belonging to the authenticated student
+router.get('/my-receipts', requireAuth, getMyPaymentReceipts);
+
+// Protected: View single receipt details by transaction reference (owner or admin)
+router.get('/receipt/:transactionRef', requireAuth, getPaymentReceipt);
 
 // Protected: Coupon validation & Stripe Checkout session flow
 router.post('/validate-coupon', requireAuth, validateCouponPreview);

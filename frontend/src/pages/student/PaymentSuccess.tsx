@@ -4,33 +4,17 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
-  ExternalLink,
   Loader2,
   Receipt,
   ShieldCheck,
 } from 'lucide-react';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
+import {
+  PaymentReceiptCard,
+  type ReceiptPaymentData,
+} from '../../components/payment/PaymentReceiptCard';
 import { api } from '../../lib/api';
 import { useCourse } from '../../context/CourseContext';
-
-interface VerifiedPayment {
-  id: string;
-  transactionRef: string;
-  amount: string;
-  currency: string;
-  tier: string;
-  paymentMethod: string;
-  status: string;
-  receiptUrl?: string | null;
-  couponCode?: string | null;
-  discountPercent?: number | null;
-  paidAt?: string | null;
-  courseId?: string | null;
-  course?: {
-    id: string;
-    title: string;
-  } | null;
-}
 
 export const PaymentSuccessPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -40,27 +24,29 @@ export const PaymentSuccessPage: React.FC = () => {
   const sessionId = searchParams.get('session_id') || '';
   const courseIdParam = searchParams.get('courseId') || '';
 
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [payment, setPayment] = useState<VerifiedPayment | null>(null);
+  const [loading, setLoading] = useState(Boolean(sessionId));
+  const [error, setError] = useState<string | null>(
+    sessionId ? null : 'Missing Stripe Checkout session identifier.'
+  );
+  const [payment, setPayment] = useState<ReceiptPaymentData | null>(null);
   const [status, setStatus] = useState<string>('PENDING');
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
 
   useEffect(() => {
     let active = true;
     let retryTimer: number | undefined;
 
     if (!sessionId) {
-      setError('Missing Stripe Checkout session identifier.');
-      setLoading(false);
       return;
     }
 
     const verify = async (attempt = 0) => {
       try {
+        const querySuffix = courseIdParam ? `?courseId=${encodeURIComponent(courseIdParam)}` : '';
         const res = await api.get<{
           status: string;
-          payment?: VerifiedPayment;
-        }>(`/payments/verify-session/${encodeURIComponent(sessionId)}`);
+          payment?: ReceiptPaymentData;
+        }>(`/payments/verify-session/${encodeURIComponent(sessionId)}${querySuffix}`);
 
         if (!active) return;
 
@@ -70,12 +56,13 @@ export const PaymentSuccessPage: React.FC = () => {
         setPayment(verifiedPayment);
 
         if (nextStatus === 'COMPLETED') {
-          await refreshCourses();
           const unlockedCourseId = verifiedPayment?.courseId || verifiedPayment?.course?.id || courseIdParam;
           if (unlockedCourseId) {
             setActiveCourseId(unlockedCourseId);
           }
+          // Render payment confirmation immediately and sync course state in background
           setLoading(false);
+          refreshCourses().catch(() => {});
           return;
         }
 
@@ -88,7 +75,7 @@ export const PaymentSuccessPage: React.FC = () => {
         if (attempt < 5) {
           retryTimer = window.setTimeout(() => {
             verify(attempt + 1);
-          }, 1500);
+          }, 800);
         } else {
           setLoading(false);
         }
@@ -111,11 +98,11 @@ export const PaymentSuccessPage: React.FC = () => {
 
   return (
     <DashboardLayout headerSubtitle="PAYMENT CONFIRMATION">
-      <div className="max-w-2xl mx-auto py-8">
+      <div className={`max-w-2xl mx-auto py-8 ${showReceiptModal ? 'print:hidden' : ''}`}>
         {loading ? (
           <div className="bg-white rounded-3xl p-10 border border-slate-200 shadow-xs text-center space-y-4">
             <Loader2 className="w-10 h-10 animate-spin text-amber-500 mx-auto" />
-            <h1 className="text-xl font-black text-[#0A192F]">Confirming Your Stripe Payment</h1>
+            <h1 className="text-xl font-black text-[#0A192F]">Confirming Your Payment</h1>
             <p className="text-sm text-slate-600">
               Verifying payment clearance and activating your full curriculum access...
             </p>
@@ -205,18 +192,14 @@ export const PaymentSuccessPage: React.FC = () => {
                   <ArrowRight className="w-4 h-4" />
                 </button>
 
-                {payment.receiptUrl && (
-                  <a
-                    href={payment.receiptUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs transition-colors"
-                  >
-                    <Receipt className="w-4 h-4 text-amber-600" />
-                    <span>Stripe Receipt</span>
-                    <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-                  </a>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setShowReceiptModal(true)}
+                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs transition-colors cursor-pointer"
+                >
+                  <Receipt className="w-4 h-4 text-amber-600" />
+                  <span>Receipt</span>
+                </button>
               </div>
 
               <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400">
@@ -240,6 +223,18 @@ export const PaymentSuccessPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* In-App VAT Academy Receipt Modal */}
+      {showReceiptModal && payment && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto print:static print:bg-white print:p-0">
+          <div className="w-full max-w-3xl my-auto">
+            <PaymentReceiptCard
+              payment={payment}
+              onClose={() => setShowReceiptModal(false)}
+            />
+          </div>
+        </div>
+      )}
     </DashboardLayout>
   );
 };
